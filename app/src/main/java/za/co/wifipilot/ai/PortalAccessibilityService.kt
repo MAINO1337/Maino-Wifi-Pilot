@@ -6,6 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -13,6 +16,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.graphics.PixelFormat
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -34,6 +47,18 @@ class PortalAccessibilityService : AccessibilityService() {
     private var lastReplayAttemptElapsedMs = 0L
     private var lastAlertElapsedMs = 0L
     private var wifiCallbackRegistered = false
+    private var windowManager: WindowManager? = null
+    private var recorderOverlay: View? = null
+    private var recorderBody: LinearLayout? = null
+    private var recorderStatus: TextView? = null
+    private var recorderCount: TextView? = null
+    private var pauseButton: Button? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var recordingStartedAt = 0L
+    private var overlayExpanded = true
+    private var receiverRegistered = false
+    private val overlayTicker = object : Runnable { override fun run() { if(recorderOverlay==null || !::store.isInitialized || !store.recordingArmed) return; updateRecorderOverlay(); handler.postDelayed(this,1000L) } }
+    private val recorderCommandReceiver = object : BroadcastReceiver() { override fun onReceive(context:Context?,intent:Intent?) { when(intent?.action) { ACTION_REFRESH_RECORDER -> syncRecorderOverlay(); ACTION_STOP_RECORDER -> stopRecordingAndSave() } } }
     private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
@@ -48,8 +73,10 @@ class PortalAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        store = PortalWorkflowStore(this)
-        createNotificationChannel()
+        store=PortalWorkflowStore(this); windowManager=getSystemService(WINDOW_SERVICE) as WindowManager; createNotificationChannel()
+        val filter=IntentFilter().apply { addAction(ACTION_REFRESH_RECORDER); addAction(ACTION_STOP_RECORDER) }
+        try { if(Build.VERSION.SDK_INT>=33) registerReceiver(recorderCommandReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recorderCommandReceiver,filter); receiverRegistered=true } catch(_:Exception) { }
+        syncRecorderOverlay()
         try {
             val request = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -61,8 +88,10 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || !::store.isInitialized) return
-        val root = rootInActiveWindow ?: return
+        if(!::store.isInitialized) return
+        syncRecorderOverlay()
+        if(event==null) return
+        val root=rootInActiveWindow ?: return
         try {
             val pageText = collectText(root)
             val likelyPortal = PortalTextDetector.isLikelyPortal(pageText)
@@ -75,7 +104,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Recording portal button presses. Complete the login, then return to Maino and stop recording.")
             }
 
-            if (store.recordingArmed && sameWifi && recordingPackage != null &&
+            if (store.recordingArmed && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 event.packageName?.toString() == recordingPackage) {
                 recordClick(event)
@@ -127,11 +156,35 @@ class PortalAccessibilityService : AccessibilityService() {
             recordedSteps += PortalClickStep(delay, viewId, label, className)
             store.saveDraftSteps(recordedSteps)
             lastRecordedClickAt = now
+            updateRecorderOverlay()
         } finally {
             node.recycle()
         }
     }
 
+    private fun syncRecorderOverlay() { if (!::store.isInitialized) return; if (store.recordingArmed) { if (recorderOverlay == null) showRecorderOverlay(); updateRecorderOverlay() } else removeRecorderOverlay() }
+    private fun showRecorderOverlay() {
+        val wm=windowManager ?: return; if(recorderOverlay!=null) return; recordingStartedAt=SystemClock.elapsedRealtime()
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(Color.rgb(19,37,60)); cornerRadius=dp(16).toFloat(); setStroke(dp(1),Color.rgb(77,137,190)) }; elevation=dp(8).toFloat() }
+        val header=TextView(this).apply { text="● MAINO • INTERACTION RECORDER     ⠿"; textSize=13f; setTextColor(Color.WHITE); setPadding(dp(4),dp(4),dp(4),dp(8)); setOnTouchListener { _,e -> dragOverlay(e) } }
+        val status=TextView(this).apply { textSize=12f; setTextColor(Color.rgb(210,225,240)); setPadding(dp(4),dp(2),dp(4),dp(4)) }
+        val count=TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); setPadding(dp(4),dp(2),dp(4),dp(8)) }
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        val pause=Button(this).apply { text=if(store.recordingPaused) "Resume" else "Pause"; isAllCaps=false; setOnClickListener { store.recordingPaused=!store.recordingPaused; updateRecorderOverlay() } }
+        val stop=Button(this).apply { text="Stop & Save"; isAllCaps=false; setOnClickListener { stopRecordingAndSave() } }
+        val minimize=Button(this).apply { text="Minimise"; isAllCaps=false; setOnClickListener { overlayExpanded=!overlayExpanded; body.visibility=if(overlayExpanded) View.VISIBLE else View.GONE; text=if(overlayExpanded) "Minimise" else "Expand" } }
+        controls.addView(pause,LinearLayout.LayoutParams(0,dp(44),1f)); controls.addView(stop,LinearLayout.LayoutParams(0,dp(44),1f)); body.addView(count); body.addView(controls); body.addView(minimize); panel.addView(header); panel.addView(status); panel.addView(body)
+        recorderStatus=status; recorderCount=count; recorderBody=body; pauseButton=pause
+        val params=WindowManager.LayoutParams(dp(300),WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
+        try { wm.addView(panel,params); recorderOverlay=panel; overlayParams=params; overlayExpanded=true; handler.removeCallbacks(overlayTicker); handler.post(overlayTicker) } catch(_:Exception) { recorderOverlay=null; notifyStatus("Recorder overlay could not be displayed. Check Accessibility Service status.") }
+    }
+    private fun dragOverlay(event:MotionEvent):Boolean { val params=overlayParams ?: return false; val wm=windowManager ?: return false; when(event.action) { MotionEvent.ACTION_DOWN -> { dragStartX=event.rawX; dragStartY=event.rawY; initialOverlayX=params.x; initialOverlayY=params.y; return true }; MotionEvent.ACTION_MOVE -> { params.x=(initialOverlayX-(event.rawX-dragStartX).toInt()).coerceAtLeast(0); params.y=(initialOverlayY+(event.rawY-dragStartY).toInt()).coerceAtLeast(0); try { wm.updateViewLayout(recorderOverlay,params) } catch(_:Exception) {}; return true }; MotionEvent.ACTION_UP -> return true }; return false }
+    private var dragStartX=0f; private var dragStartY=0f; private var initialOverlayX=0; private var initialOverlayY=0
+    private fun updateRecorderOverlay() { if(recorderOverlay==null || !::store.isInitialized) return; val ssid=store.profileSsid ?: "Selected Wi-Fi"; val elapsed=((SystemClock.elapsedRealtime()-recordingStartedAt).coerceAtLeast(0L)/1000L); recorderStatus?.text=if(store.recordingPaused) "PAUSED • $ssid" else "RECORDING • $ssid • %02d:%02d".format(elapsed/60L,elapsed%60L); recorderCount?.text="Captured interactions: ${store.loadSteps().size} / ${PortalWorkflowCodec.MAX_STEPS}"; pauseButton?.text=if(store.recordingPaused) "Resume" else "Pause" }
+    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
+    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; pauseButton=null; overlayParams=null }
+    private fun dp(value:Int):Int=(value*resources.displayMetrics.density).toInt()
     private fun startReplay(steps: List<PortalClickStep>, index: Int) {
         if (index >= steps.size) {
             replaying = false
@@ -253,13 +306,12 @@ class PortalAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() {
-        handler.removeCallbacksAndMessages(null)
-        replaying = false
-    }
+    override fun onInterrupt() { handler.removeCallbacksAndMessages(null); replaying=false }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        removeRecorderOverlay()
+        if(receiverRegistered) { try { unregisterReceiver(recorderCommandReceiver) } catch(_:Exception) { }; receiverRegistered=false }
         if (wifiCallbackRegistered) {
             try {
                 (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
@@ -271,6 +323,8 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        const val ACTION_REFRESH_RECORDER = "za.co.wifipilot.ai.action.REFRESH_PORTAL_RECORDER"
+        const val ACTION_STOP_RECORDER = "za.co.wifipilot.ai.action.STOP_PORTAL_RECORDER"
         private const val CHANNEL_ID = "maino_wifi_portal_alerts"
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
