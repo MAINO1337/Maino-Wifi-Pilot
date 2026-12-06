@@ -9,7 +9,7 @@ internal class SmartLinkGuard(private val gracePeriodMs: Long = 10_000L) {
     enum class Action { DISABLE_MOBILE_DATA, WAIT, ENABLE_MOBILE_DATA, KEEP_CURRENT }
 
     private var fallbackDeadlineMs: Long? = null
-    var mobileDataFallbackDue: Boolean = false
+    @Volatile var mobileDataFallbackDue: Boolean = false
         private set
 
     init {
