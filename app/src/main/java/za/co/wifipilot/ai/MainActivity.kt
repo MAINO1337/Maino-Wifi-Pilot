@@ -203,17 +203,34 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Captive Portal Recorder")
             .setMessage("Saved network: $network\nSaved interactions: ${steps.size}\n$state\n\nRecord a new login once, then use automatic replay for later portal sessions.")
-            .setItems(arrayOf("Start a new recording", "Toggle automatic replay", "Clear saved workflow")) { _, choice ->
+            .setItems(arrayOf("Start a new recording", "Toggle automatic replay", "Review saved interactions", "Clear saved workflow")) { _, choice ->
                 when (choice) {
                     0 -> requestPortalRecordingPermission()
                     1 -> togglePortalAutoReplay()
-                    2 -> {
+                    2 -> showPortalWorkflowReview()
+                    3 -> {
                         portalWorkflowStore.clearProfile()
                         Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
                     }
                 }
             }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showPortalWorkflowReview() {
+        val steps = portalWorkflowStore.loadSteps()
+        if (steps.isEmpty()) {
+            Toast.makeText(this, "No saved portal interactions to review.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val details = steps.mapIndexed { index, step ->
+            "${index + 1}. ${step.text.ifBlank { step.viewId.ifBlank { step.className } }}  •  wait ${step.delayMs} ms"
+        }.joinToString("\n")
+        AlertDialog.Builder(this)
+            .setTitle("Saved portal interactions")
+            .setMessage(details)
+            .setPositiveButton("Done", null)
             .show()
     }
 
