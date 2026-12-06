@@ -238,7 +238,7 @@ class MainActivity : Activity() {
         sendBroadcast(Intent(PortalAccessibilityService.ACTION_REFRESH_RECORDER).setPackage(packageName))
         AlertDialog.Builder(this)
             .setTitle("Record captive-portal login")
-            .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Return here and tap Stop recording and save login.")
+            .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Use the floating recorder's Stop & Save button when the login is complete.")
             .setPositiveButton("Open Internet controls") { _, _ ->
                 Android14Workarounds.openInternetPanel(this)
             }
