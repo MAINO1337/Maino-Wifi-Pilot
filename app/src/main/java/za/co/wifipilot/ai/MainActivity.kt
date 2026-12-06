@@ -59,7 +59,8 @@ class MainActivity : Activity() {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
                 Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
-                if (pendingPolicyRun) bindPrivilegedService()\n                refreshBackgroundPrivilegedAccess()
+                if (pendingPolicyRun) bindPrivilegedService()
+                refreshBackgroundPrivilegedAccess()
             } else {
                 Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
             }
@@ -196,7 +197,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshBackgroundPrivilegedAccess() {\n        if (::status.isInitialized && status.text.toString().contains("active", ignoreCase = true)) {\n            val intent = Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_REFRESH_PRIVILEGED_ACCESS)\n            startService(intent)\n        }\n    }\n\n    private fun requestMobileDataPolicy() {
+    private fun refreshBackgroundPrivilegedAccess() {
+        if (::status.isInitialized && status.text.toString().contains("active", ignoreCase = true)) {\n            val intent = Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_REFRESH_PRIVILEGED_ACCESS)\n            startService(intent)\n        }
+    }
+
+    private fun requestMobileDataPolicy() {
         pendingPolicyRun = true
         bindPrivilegedService()
     }
