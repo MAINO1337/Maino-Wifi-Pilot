@@ -220,10 +220,13 @@ class PortalAccessibilityService : AccessibilityService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val openInternetPanel = PendingIntent.getActivity(
-            this, 74,
+        val internetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        } else {
+            Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openInternetPanel = PendingIntent.getActivity(
+            this, 74, internetIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = Notification.Builder(this, CHANNEL_ID)
