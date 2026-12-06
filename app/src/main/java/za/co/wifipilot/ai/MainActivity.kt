@@ -37,20 +37,20 @@ class MainActivity : Activity() {
             privilegedService = IUserService.Stub.asInterface(binder)
             try {
                 val report = privilegedService?.systemStatus ?: "No service response"
-                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku UserService connected\\n$report"
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku UserService connected\n$report"
                 if (pendingPolicyRun) {
                     pendingPolicyRun = false
                     executeMobileDataPolicy()
                 }
             } catch (t: Throwable) {
-                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nUserService error: ${t.message}"
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\nUserService error: ${t.message}"
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             privilegedService = null
             userServiceBinding = false
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku UserService disconnected."
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku UserService disconnected."
         }
     }
 
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
             catch (t: Throwable) {
                 userServiceBinding = false
                 pendingPolicyRun = false
-                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nCould not start UserService: ${t.message}"
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\nCould not start UserService: ${t.message}"
             }
         }
     }
@@ -240,9 +240,9 @@ class MainActivity : Activity() {
         }
         try {
             val report = service.applyMobileDataPolicy(validatedWifi)
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nWi-Fi internet validated: $validatedWifi\\n$report"
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\nWi-Fi internet validated: $validatedWifi\n$report"
         } catch (t: Throwable) {
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nMobile-data operation failed: ${t.message}"
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\nMobile-data operation failed: ${t.message}"
             privilegedService = null
         }
     }
