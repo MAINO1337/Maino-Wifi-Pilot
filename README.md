@@ -41,7 +41,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 
 ## Tests
 
-- JVM unit tests cover transient loss, recovery inside the grace period, expiry, repeated unvalidated events, and immediate validated-Wi-Fi recovery.
+- JVM unit tests cover transient loss, recovery inside the grace period, expiry, repeated unvalidated events, immediate validated-Wi-Fi recovery, and rejection of stale queued mobile-data commands after network transitions.
 - CI runs an Android 15 emulator smoke test that launches the app.
 - Emulator tests do not prove HONOR-specific background survival, real radio roaming, Shizuku permissions, or carrier data toggling. Those require the physical HONOR GFY-LX2.
 
