@@ -2,6 +2,7 @@ package za.co.wifipilot.ai
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -11,10 +12,23 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var compatibility: TextView
+    private lateinit var systemAccess: TextView
+
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == REQUEST_SHIZUKU) {
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                refreshShizukuStatus()
+                Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +53,11 @@ class MainActivity : Activity() {
             setTextColor(0xFF17324D.toInt())
             text = "● Monitoring stopped\nStart monitoring to observe network changes."
             setPadding(0, 20, 0, 18)
+        }
+        systemAccess = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF526777.toInt())
+            setPadding(0, 4, 0, 12)
         }
         compatibility = TextView(this).apply {
             textSize = 13f
@@ -80,6 +99,10 @@ class MainActivity : Activity() {
             text = "Open Android Internet controls"
             setOnClickListener { Android14Workarounds.openInternetPanel(this@MainActivity) }
         }
+        val advanced = Button(this).apply {
+            text = "Set up Advanced System Access (Shizuku)"
+            setOnClickListener { showShizukuSetup() }
+        }
         val portal = Button(this).apply {
             text = "Configure portal detection"
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -88,19 +111,24 @@ class MainActivity : Activity() {
         root.addView(subtitle)
         root.addView(status)
         root.addView(compatibility)
+        root.addView(systemAccess)
         root.addView(start)
         root.addView(stop)
         root.addView(battery)
         root.addView(background)
         root.addView(internet)
+        root.addView(advanced)
         root.addView(portal)
         setContentView(root)
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
+        refreshShizukuStatus()
     }
 
     override fun onResume() {
         super.onResume()
         if (::compatibility.isInitialized) refreshCompatibility()
+        if (::systemAccess.isInitialized) refreshShizukuStatus()
     }
 
     private fun refreshCompatibility() {
@@ -110,6 +138,63 @@ class MainActivity : Activity() {
         } else {
             "ANDROID COMPATIBILITY\n! Battery optimisation is active\nEnable background survival for more reliable monitoring."
         }
+    }
+
+    private fun refreshShizukuStatus() {
+        val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
+        if (!binderReady) {
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku service not running. Pair/start Shizuku through Wireless debugging."
+            return
+        }
+        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
+        val uid = try { Shizuku.getUid() } catch (_: Exception) { -1 }
+        systemAccess.text = if (granted) {
+            "ADVANCED SYSTEM ACCESS\\n✓ Shizuku connected • UID $uid • permission granted\\nSupported privileged actions can now be enabled."
+        } else {
+            "ADVANCED SYSTEM ACCESS\\nShizuku connected • permission not yet granted\\nTap setup and authorise Maino WiFi Pilot."
+        }
+    }
+
+    private fun showShizukuSetup() {
+        val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+        val message = "Maino WiFi Pilot uses Shizuku as a separately installed, user-authorised system-access bridge.\\n\\n" +
+            "1. Install/open Shizuku.\\n" +
+            "2. Enable Developer options, then Wireless debugging.\\n" +
+            "3. In Shizuku, choose Start via Wireless debugging.\\n" +
+            "4. Pair using the pairing code shown by Android; enter it in Shizuku when prompted.\\n" +
+            "5. Return here and grant Maino WiFi Pilot Shizuku permission.\\n\\n" +
+            "After each phone reboot, Android requires Shizuku to be started again. Maino will detect when it is unavailable."
+        AlertDialog.Builder(this)
+            .setTitle("Advanced System Access")
+            .setMessage(message)
+            .setPositiveButton(if (launch == null) "Get Shizuku" else "Open Shizuku") { _, _ ->
+                if (launch != null) startActivity(launch) else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/")))
+            }
+            .setNeutralButton("Check permission") { _, _ -> requestShizukuPermissionIfReady() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun requestShizukuPermissionIfReady() {
+        val ready = try { Shizuku.pingBinder() } catch (_: Exception) { false }
+        if (!ready) {
+            Toast.makeText(this, "Start Shizuku first, then return here.", Toast.LENGTH_LONG).show()
+            refreshShizukuStatus()
+            return
+        }
+        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
+        if (granted) {
+            Toast.makeText(this, "Shizuku permission already granted.", Toast.LENGTH_LONG).show()
+            refreshShizukuStatus()
+        } else {
+            try { Shizuku.requestPermission(REQUEST_SHIZUKU) }
+            catch (_: Exception) { Toast.makeText(this, "Could not request Shizuku permission. Check that its service is running.", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        super.onDestroy()
     }
 
     private fun startMonitor() {
@@ -127,5 +212,8 @@ class MainActivity : Activity() {
         }
     }
 
-    companion object { private const val REQUEST_NOTIFICATIONS = 10 }
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 10
+        private const val REQUEST_SHIZUKU = 7301
+    }
 }
