@@ -36,9 +36,12 @@ class PortalAccessibilityService : AccessibilityService() {
     private var wifiCallbackRegistered = false
     private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                 replayedThisSession = false
+            } else if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
+                ::store.isInitialized && store.isCurrentWifiProfile(this@PortalAccessibilityService)) {
+                notifyPortalDetected()
             }
         }
     }
@@ -217,12 +220,19 @@ class PortalAccessibilityService : AccessibilityService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val openInternetPanel = PendingIntent.getActivity(
+            this, 74,
+            Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle("Maino WiFi Pilot • Captive portal")
             .setContentText(message)
             .setStyle(Notification.BigTextStyle().bigText(message))
             .setContentIntent(openApp)
+            .addAction(Notification.Action.Builder(null, "Open Internet controls", openInternetPanel).build())
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_STATUS)
             .build()
