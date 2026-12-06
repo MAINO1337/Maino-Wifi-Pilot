@@ -245,6 +245,7 @@ class MainActivity : Activity() {
                     2 -> showPortalWorkflowReview()
                     3 -> {
                         portalWorkflowStore.clearProfile()
+                        refreshFeatureIndicators()
                         Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -303,6 +304,7 @@ class MainActivity : Activity() {
         portalWorkflowStore.saveSteps(portalWorkflowStore.loadSteps())
         sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(packageName))
         val count = portalWorkflowStore.loadSteps().size
+        refreshFeatureIndicators()
         Toast.makeText(
             this,
             if (count > 0) "Saved $count portal button steps. Enable automatic replay when ready."
@@ -318,6 +320,7 @@ class MainActivity : Activity() {
             return
         }
         portalWorkflowStore.autoReplayEnabled = !portalWorkflowStore.autoReplayEnabled
+        refreshFeatureIndicators()
         Toast.makeText(
             this,
             if (portalWorkflowStore.autoReplayEnabled)
@@ -483,6 +486,7 @@ class MainActivity : Activity() {
         val intent = Intent(this, NetworkWatchService::class.java)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         status.text = "● Smart Stay Alive active\nMonitoring Wi-Fi and validated internet separately."
+        refreshFeatureIndicators()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
