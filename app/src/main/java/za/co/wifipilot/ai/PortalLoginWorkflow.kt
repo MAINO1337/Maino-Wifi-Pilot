@@ -75,7 +75,7 @@ internal class PortalWorkflowStore(context: Context) {
     fun bindProfileToCurrentWifi(context: Context): Boolean {
         val ssid = currentSsid(context) ?: return false
         profileSsid = ssid
-        prefs.edit().putString(KEY_STEPS, "").apply()
+        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
         return true
     }
 
