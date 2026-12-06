@@ -37,7 +37,12 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Validated Wi-Fi immediately cancels the fallback timer.
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
-- Accessibility-based captive-portal text detection with a rate-limited user notification; no automatic clicking or credential submission.
+- Accessibility-based captive-portal detection and user-approved click-sequence recording/replay.
+- A portal workflow is bound to the current Wi-Fi SSID; it will not replay against a different SSID.
+- Recording stores button text, accessibility view IDs, control class and time between clicks. It does not capture typed values, passwords, cookies, or page contents.
+- Replay is opt-in and only runs when the matching captive-portal UI is visible to the enabled Accessibility Service.
+- Replay stops if a recorded control cannot be matched uniquely and safely; it waits for Android's Wi-Fi validation before declaring the login complete.
+- A successful validated Wi-Fi session resets the replay guard so a later portal expiry can trigger the workflow again.
 
 ## Tests
 
@@ -50,7 +55,11 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Cannot keep a radio associated with an access point that is physically out of range.
 - Cannot force Android to connect to an arbitrary saved SSID on Android 14.
 - Cannot guarantee stronger-network roaming; Android controls saved-network selection.
-- Captive portal recording/replay and encrypted credential storage are not implemented. Current portal support is detection and notification only.
+- Android owns captive-portal presentation. Maino cannot guarantee launching another app's portal screen invisibly from the background; Android 10+ background-activity restrictions apply. If the system does not present the portal UI, the user must open the Android Internet panel / sign-in notification.
+- Accessibility replay is visible-UI automation, not hidden browser control. It requires the user to enable Maino's Accessibility Service and explicitly enable auto replay.
+- The recorded workflow is stored locally in app-private preferences. It contains selectors and timing only; no credentials are stored or replayed. Networks requiring username/password entry are not supported by this click-only recorder.
+- Portal matching is heuristic and depends on accessible text and stable button selectors. Some captive portals may not expose controls to Accessibility or may change their layout.
+- A successful replay is not assumed to mean success: Android's validated-Wi-Fi capability is the completion signal. Physical testing against the work portal and the HONOR GFY-LX2 is still required.
 - HONOR battery-management behaviour and mobile-data control remain to be validated on the actual handset.
 
 ## Build
