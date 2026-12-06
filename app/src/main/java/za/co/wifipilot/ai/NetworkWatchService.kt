@@ -35,6 +35,7 @@ class NetworkWatchService : Service() {
     @Volatile private var privilegedService: IUserService? = null
     @Volatile private var privilegedBinding = false
     @Volatile private var lastPolicyState: Boolean? = null
+    @Volatile private var policyQueued = false
     private val policyExecutor = Executors.newSingleThreadExecutor()
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
@@ -151,25 +152,34 @@ class NetworkWatchService : Service() {
     }
 
     private fun applyMobileDataPolicy() {
+        val service = privilegedService ?: return
         val wifiValidated = wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK
-        if (lastPolicyState == wifiValidated) return
+        synchronized(this) {
+            if (lastPolicyState == wifiValidated || policyQueued) return
+            policyQueued = true
+        }
         policyExecutor.execute {
-            val service = privilegedService ?: return@execute
             try {
                 val report = service.applyMobileDataPolicy(wifiValidated)
-                if (report.contains("setting_readback=MATCH")) lastPolicyState = wifiValidated
+                // Remember the attempted state even if read-back is unavailable, preventing command loops.
+                lastPolicyState = wifiValidated
+                val confirmed = report.contains("setting_readback=MATCH")
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID,
-                    buildNotification(if (report.contains("setting_readback=MATCH")) {
-                        "Mobile data policy applied and setting read-back matched"
-                    } else {
-                        "Mobile data policy attempted • device did not confirm the setting"
-                    })
+                    buildNotification(
+                        if (confirmed) "Mobile data policy applied • setting read-back matched"
+                        else "Mobile data policy attempted • device did not confirm the setting"
+                    )
                 )
             } catch (_: Throwable) {
                 privilegedService = null
                 privilegedBinding = false
                 lastPolicyState = null
+            } finally {
+                synchronized(this) { policyQueued = false }
+                if ((wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) != lastPolicyState) {
+                    applyMobileDataPolicy()
+                }
             }
         }
     }
@@ -221,12 +231,12 @@ class NetworkWatchService : Service() {
         val defaultCaps = defaultNetwork?.let { connectivity.getNetworkCapabilities(it) }
         val cellularIsDefault = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val route = if (cellularIsDefault) " • Android is routing through mobile data" else ""
-        val systemControl = " • automatic mobile-data toggle unavailable to ordinary apps"
+        val systemControl = if (privilegedService != null) " • Shizuku policy active" else " • waiting for Shizuku authorisation"
         val message = decision.message + route + systemControl
 
         val shizukuStatus = when {
             privilegedService != null -> " • ADB automation connected"
-            Shizuku.pingBinder() -> " • Shizuku permission/service required"
+            (try { Shizuku.pingBinder() } catch (_: Throwable) { false }) -> " • Shizuku permission/service required"
             else -> " • Shizuku unavailable"
         }
         getSystemService(NotificationManager::class.java)
