@@ -7,12 +7,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
 import android.provider.Settings
 
 /**
@@ -27,6 +32,37 @@ class NetworkWatchService : Service() {
     private var defaultRegistered = false
     private var wifiRegistered = false
     @Volatile private var wifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED
+    @Volatile private var privilegedService: IUserService? = null
+    @Volatile private var privilegedBinding = false
+    @Volatile private var lastPolicyState: Boolean? = null
+    private val policyExecutor = Executors.newSingleThreadExecutor()
+
+    private val userServiceArgs = Shizuku.UserServiceArgs(
+        ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
+    ).daemon(false).processNameSuffix("networkguard").debuggable(true).version(1)
+
+    private val userServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            privilegedService = IUserService.Stub.asInterface(binder)
+            privilegedBinding = false
+            lastPolicyState = null
+            applyMobileDataPolicy()
+            updateNotification()
+        }
+        override fun onServiceDisconnected(name: ComponentName) {
+            privilegedService = null
+            privilegedBinding = false
+            updateNotification()
+        }
+    }
+
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { bindPrivilegedService() }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        privilegedService = null
+        privilegedBinding = false
+        lastPolicyState = null
+        updateNotification()
+    }
 
     private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -84,9 +120,59 @@ class NetworkWatchService : Service() {
             .build()
         connectivity.registerNetworkCallback(wifiRequest, wifiCallback)
         wifiRegistered = true
+
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+            bindPrivilegedService()
+        } catch (_: Throwable) { }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS) {
+            lastPolicyState = null
+            bindPrivilegedService()
+        }
+        return START_STICKY
+    }
+
+    private fun bindPrivilegedService() {
+        if (privilegedService != null || privilegedBinding) return
+        val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        if (!ready) return
+        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
+        if (!granted) {
+            updateNotification()
+            return
+        }
+        privilegedBinding = true
+        try { Shizuku.bindUserService(userServiceArgs, userServiceConnection) }
+        catch (_: Throwable) { privilegedBinding = false; updateNotification() }
+    }
+
+    private fun applyMobileDataPolicy() {
+        val wifiValidated = wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK
+        if (lastPolicyState == wifiValidated) return
+        policyExecutor.execute {
+            val service = privilegedService ?: return@execute
+            try {
+                val report = service.applyMobileDataPolicy(wifiValidated)
+                if (report.contains("setting_readback=MATCH")) lastPolicyState = wifiValidated
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID,
+                    buildNotification(if (report.contains("setting_readback=MATCH")) {
+                        "Mobile data policy applied and setting read-back matched"
+                    } else {
+                        "Mobile data policy attempted • device did not confirm the setting"
+                    })
+                )
+            } catch (_: Throwable) {
+                privilegedService = null
+                privilegedBinding = false
+                lastPolicyState = null
+            }
+        }
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -138,11 +224,23 @@ class NetworkWatchService : Service() {
         val systemControl = " • automatic mobile-data toggle unavailable to ordinary apps"
         val message = decision.message + route + systemControl
 
+        val shizukuStatus = when {
+            privilegedService != null -> " • ADB automation connected"
+            Shizuku.pingBinder() -> " • Shizuku permission/service required"
+            else -> " • Shizuku unavailable"
+        }
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, buildNotification(message))
+            .notify(NOTIFICATION_ID, buildNotification(message + shizukuStatus))
+        applyMobileDataPolicy()
     }
 
     override fun onDestroy() {
+        try { Shizuku.removeBinderReceivedListener(binderReceivedListener) } catch (_: Throwable) { }
+        try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) { }
+        if (privilegedBinding || privilegedService != null) {
+            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Throwable) { }
+        }
+        policyExecutor.shutdownNow()
         if (defaultRegistered) {
             try { connectivity.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) { }
             defaultRegistered = false
@@ -159,5 +257,6 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
+        const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
     }
 }
