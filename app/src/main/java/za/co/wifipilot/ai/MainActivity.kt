@@ -143,26 +143,26 @@ class MainActivity : Activity() {
     private fun refreshShizukuStatus() {
         val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
         if (!binderReady) {
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku service not running. Pair/start Shizuku through Wireless debugging."
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku service not running. Pair/start Shizuku through Wireless debugging."
             return
         }
         val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
         val uid = try { Shizuku.getUid() } catch (_: Exception) { -1 }
         systemAccess.text = if (granted) {
-            "ADVANCED SYSTEM ACCESS\\n✓ Shizuku connected • UID $uid • permission granted\\nSupported privileged actions can now be enabled."
+            "ADVANCED SYSTEM ACCESS\n✓ Shizuku connected • UID $uid • permission granted\nSupported privileged actions can now be enabled."
         } else {
-            "ADVANCED SYSTEM ACCESS\\nShizuku connected • permission not yet granted\\nTap setup and authorise Maino WiFi Pilot."
+            "ADVANCED SYSTEM ACCESS\nShizuku connected • permission not yet granted\nTap setup and authorise Maino WiFi Pilot."
         }
     }
 
     private fun showShizukuSetup() {
         val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-        val message = "Maino WiFi Pilot uses Shizuku as a separately installed, user-authorised system-access bridge.\\n\\n" +
-            "1. Install/open Shizuku.\\n" +
-            "2. Enable Developer options, then Wireless debugging.\\n" +
-            "3. In Shizuku, choose Start via Wireless debugging.\\n" +
-            "4. Pair using the pairing code shown by Android; enter it in Shizuku when prompted.\\n" +
-            "5. Return here and grant Maino WiFi Pilot Shizuku permission.\\n\\n" +
+        val message = "Maino WiFi Pilot uses Shizuku as a separately installed, user-authorised system-access bridge.\n\n" +
+            "1. Install/open Shizuku.\n" +
+            "2. Enable Developer options, then Wireless debugging.\n" +
+            "3. In Shizuku, choose Start via Wireless debugging.\n" +
+            "4. Pair using the pairing code shown by Android; enter it in Shizuku when prompted.\n" +
+            "5. Return here and grant Maino WiFi Pilot Shizuku permission.\n\n" +
             "After each phone reboot, Android requires Shizuku to be started again. Maino will detect when it is unavailable."
         AlertDialog.Builder(this)
             .setTitle("Advanced System Access")
