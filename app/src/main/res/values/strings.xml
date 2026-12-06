@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Maino WiFi Pilot</string>
+    <string name="accessibility_description">Detects captive portal pages so the user can configure an approved login profile.</string>
+</resources>
