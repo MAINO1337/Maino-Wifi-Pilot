@@ -198,9 +198,12 @@ class MainActivity : Activity() {
     }
 
     private fun refreshBackgroundPrivilegedAccess() {
-        if (::status.isInitialized && status.text.toString().contains("active", ignoreCase = true)) {\n            val intent = Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_REFRESH_PRIVILEGED_ACCESS)\n            startService(intent)\n        }
+        if (::status.isInitialized && status.text.toString().contains("active", ignoreCase = true)) {
+            val intent = Intent(this, NetworkWatchService::class.java)
+                .setAction(NetworkWatchService.ACTION_REFRESH_PRIVILEGED_ACCESS)
+            startService(intent)
+        }
     }
-
     private fun requestMobileDataPolicy() {
         pendingPolicyRun = true
         bindPrivilegedService()
