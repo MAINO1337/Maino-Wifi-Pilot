@@ -31,6 +31,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private var lastRecordedClickAt = 0L
     private var replaying = false
     private var replayedThisSession = false
+    private var lastReplayAttemptElapsedMs = 0L
     private var lastAlertElapsedMs = 0L
     private var wifiCallbackRegistered = false
     private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
@@ -88,8 +89,11 @@ class PortalAccessibilityService : AccessibilityService() {
 
             if (!wifiValidated && likelyPortal && sameWifi) {
                 if (store.autoReplayEnabled && !store.recordingArmed &&
-                    !replayedThisSession && !replaying && store.loadSteps().isNotEmpty()) {
+                    !replayedThisSession && !replaying &&
+                    SystemClock.elapsedRealtime() - lastReplayAttemptElapsedMs >= REPLAY_RETRY_COOLDOWN_MS &&
+                    store.loadSteps().isNotEmpty()) {
                     replayedThisSession = true
+                    lastReplayAttemptElapsedMs = SystemClock.elapsedRealtime()
                     startReplay(store.loadSteps(), 0)
                 } else if (!store.autoReplayEnabled) {
                     notifyPortalDetected()
@@ -131,20 +135,21 @@ class PortalAccessibilityService : AccessibilityService() {
             notifyStatus("Portal login sequence replayed. Waiting for Android to validate Wi-Fi internet.")
             return
         }
-        if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this)) {
+        if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this) || isWifiValidated()) {
             replaying = false
             return
         }
         replaying = true
         val step = steps[index]
         handler.postDelayed({
-            if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this)) {
+            if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this) || isWifiValidated()) {
                 replaying = false
                 return@postDelayed
             }
             val root = rootInActiveWindow
             if (root == null) {
                 replaying = false
+                replayedThisSession = false
                 notifyStatus("Portal replay paused: the sign-in page is not visible.")
                 return@postDelayed
             }
@@ -152,6 +157,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 val clicked = clickRecordedTarget(root, step)
                 if (!clicked) {
                     replaying = false
+                    replayedThisSession = false
                     notifyStatus("Portal replay stopped: a recorded button could not be matched safely.")
                     return@postDelayed
                 }
@@ -255,5 +261,6 @@ class PortalAccessibilityService : AccessibilityService() {
         private const val CHANNEL_ID = "maino_wifi_portal_alerts"
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
+        private const val REPLAY_RETRY_COOLDOWN_MS = 30_000L
     }
 }
