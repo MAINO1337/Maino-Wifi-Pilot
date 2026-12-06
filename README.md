@@ -1,56 +1,58 @@
 # Maino WiFi Pilot
 
-Native Android Wi-Fi monitoring and captive-portal assistance for the HONOR GFY-LX2 (Android 14).
+Native Android Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX2 (Android 14).
 
 **Application ID:** `za.co.wifipilot.ai`  
-**Current version:** 0.2.0-alpha  
-**Status:** Smart connectivity policy and event-driven monitoring implemented; build and physical-device validation pending.
+**Version:** 0.2.0-alpha  
+**Build status:** CI build and emulator smoke tests are required before an APK is published.
 
-## Smart Stay Alive and Smart Data Guard
+## Smart Link Guard
 
-- Observes Wi-Fi independently from Android's default internet route. This allows it to detect Wi-Fi loss even after Android has selected cellular data.
+- Tracks Wi-Fi networks independently so that a delayed `onLost` callback for an old network cannot incorrectly mark a newer Wi-Fi connection as disconnected.
+- A validated Wi-Fi connection immediately applies the mobile-data OFF policy.
+- A 10-second grace interval suppresses mobile-data toggling during brief Wi-Fi loss or validation interruptions.
+- If validated Wi-Fi does not return before the grace interval expires, the mobile-data ON policy is applied.
+- A recovery during the grace interval cancels the pending fallback.
+- The grace interval is a software debounce only. It does not fake RF signal, preserve association to an unreachable access point, or force Android to reconnect.
+
+## Network selection and Android platform limits
+
+Android 10+ deprecated/blocked legacy app-controlled connection methods for ordinary apps targeting modern SDKs. Wi-Fi suggestions can provide candidate networks to Android, but the platform ultimately chooses whether and when to connect. Suggestions are not a way to seize control of the user's existing saved-network list. Maino therefore does not force-disconnect a working network or claim it can override Android's roaming logic.
+
+A stronger-network switch can only be responsibly automated when Maino has an authorised candidate network configuration and Android accepts the suggestion. For ordinary networks already saved by the user, Android's Wi-Fi framework remains the connection-selection authority. Signal-strength polling and repeated scanning are intentionally avoided to limit battery use.
+
+## Smart Data Guard
+
 - Uses ConnectivityManager callbacks rather than continuous Wi-Fi scans.
+- Separately observes Wi-Fi and the active default route.
 - Classifies Wi-Fi as disconnected, connected without validated internet, captive portal, or internet-validated.
-- Applies a clear data policy: validated Wi-Fi means mobile data should be off; disconnected, captive, or unvalidated Wi-Fi means mobile data should be available.
-- Provides an Internet controls shortcut from the persistent monitoring notification.
-- Does not blacklist a saved network because its signal is weak.
-
-### Android limitations — important
-
-On Android 10+ an ordinary third-party app cannot reliably force the Wi-Fi radio to remain associated when the access point is no longer detectable, force a saved-network connection, or toggle mobile data. Those are system/privileged controls. The app therefore monitors and recommends the correct state; it does not falsely claim to toggle mobile data automatically. Android's own Wi-Fi framework decides roaming, association, and weak-signal disconnect behavior.
-
-A signal below the radio's usable threshold cannot be held by software. The app can avoid interfering with the connection, detect a loss, and allow Android's saved-network recovery to operate. It cannot manufacture RF coverage.
-
-Foreground monitoring is user-started and remains subject to Android 14 foreground-service rules and HONOR battery-management policies. Users may need to allow background activity in HONOR settings.
+- Uses Shizuku UserService only after the user separately starts Shizuku and grants permission.
+- The app reports whether the system setting read-back matched; actual per-SIM mobile-data state still requires physical-device verification.
 
 ## Current implementation
+
 - User-started foreground monitoring service.
-- Separate default-route and Wi-Fi network callbacks.
-- Wi-Fi state classification and SmartConnectivityPolicy.
-- Persistent low-importance notification with data-policy guidance and Internet controls shortcut.
+- Concurrent tracking of multiple Wi-Fi Network objects.
+- Ten-second link grace/debounce state machine.
+- Validated Wi-Fi immediately cancels the fallback timer.
+- Persistent monitoring notification and Android Internet controls shortcut.
+- Shizuku-based mobile-data command attempt.
 - Accessibility-based captive-portal text detection only; no automatic clicking or credential submission.
 
-## Not yet implemented / verified
-- Forced Wi-Fi reconnection (not available to ordinary apps on modern Android).
-- Automatic mobile-data toggling (system/privileged API required).
-- Portal recording/replay and encrypted credential storage.
-- Device endurance, weak-signal and battery testing on the HONOR GFY-LX2.
-- Signed release APK.
+## Tests
+
+- JVM unit tests cover transient loss, recovery inside the grace period, expiry, repeated unvalidated events, and immediate validated-Wi-Fi recovery.
+- CI runs an Android 15 emulator smoke test that launches the app.
+- Emulator tests do not prove HONOR-specific background survival, real radio roaming, Shizuku permissions, or carrier data toggling. Those require the physical HONOR GFY-LX2.
+
+## Known limitations
+
+- Cannot keep a radio associated with an access point that is physically out of range.
+- Cannot force Android to connect to an arbitrary saved SSID on Android 14.
+- Cannot guarantee stronger-network roaming; Android controls saved-network selection.
+- Captive portal recording/replay and encrypted credential storage are not implemented.
+- HONOR battery-management behaviour and mobile-data control remain to be validated on the actual handset.
 
 ## Build
-The GitHub Actions workflow builds a debug APK on pushes and pull requests. Download the APK from the workflow run's Artifacts section after a successful build.
 
-Local build requires JDK 17, Android SDK Platform 35 and Build Tools, and Gradle 8.9:
-```bash
-gradle --no-daemon assembleDebug
-```
-
-## Device setup
-1. Install the debug APK.
-2. Grant notification permission when requested.
-3. Start monitoring in the app.
-4. Use the persistent notification's Internet controls action to inspect or change Android connectivity settings.
-5. If testing portal detection, enable Maino WiFi Pilot under Android Accessibility settings.
-6. On HONOR devices, review App launch / battery settings if Android stops the foreground service.
-
-No claim of automatic reconnection, mobile-data toggling, portal replay, or battery savings should be made until the corresponding feature is implemented and measured.
+The GitHub Actions workflow runs unit tests, an Android emulator smoke test, then builds and uploads the debug APK. Download it from the successful workflow run's Artifacts section.
