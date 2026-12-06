@@ -9,54 +9,94 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 
-/** Event-driven network observer. Android retains control of Wi-Fi association. */
+/**
+ * Event-driven observer for both the active default route and Wi-Fi transport.
+ *
+ * It intentionally does not poll or run repeated scans. Android owns saved-network
+ * selection, authentication and association; third-party apps cannot force-join an
+ * arbitrary saved SSID on modern Android.
+ */
 class NetworkWatchService : Service() {
     private lateinit var connectivity: ConnectivityManager
-    private var registered = false
+    private var defaultRegistered = false
+    private var wifiRegistered = false
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
+    private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            updateNotification("Network available — checking internet")
+            updateNotification("Default network available — checking internet")
         }
 
         override fun onLost(network: Network) {
-            updateNotification("Network lost — Android manages saved-network recovery")
+            updateNotification("Default network lost — waiting for Android recovery")
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val captive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-            updateNotification(
-                when {
-                    validated -> "Internet connection verified"
-                    captive -> "Captive portal detected — login automation not enabled"
-                    else -> "Network connected — internet not verified"
-                }
-            )
+            if (validated) {
+                updateNotification("Internet verified")
+            } else if (captive) {
+                updateNotification("Captive portal detected — login automation not enabled yet")
+            } else {
+                updateNotification("Network connected — internet not verified")
+            }
         }
 
         override fun onUnavailable() {
-            updateNotification("No default network currently available")
+            updateNotification("No default network available")
+        }
+    }
+
+    // This callback still observes Wi-Fi when Android has fallen back to mobile data.
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            updateNotification("Wi-Fi link detected — checking internet")
+        }
+
+        override fun onLost(network: Network) {
+            updateNotification("Wi-Fi link lost — Android saved-network recovery is in control")
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val captive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            when {
+                captive -> updateNotification("Wi-Fi connected — captive portal detected")
+                validated -> updateNotification("Wi-Fi connected — internet verified")
+                else -> updateNotification("Wi-Fi connected — internet not verified")
+            }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Wi-Fi monitoring active"))
+        startForeground(NOTIFICATION_ID, buildNotification("Event-driven Wi-Fi monitoring active"))
         connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        connectivity.registerDefaultNetworkCallback(callback)
-        registered = true
+
+        connectivity.registerDefaultNetworkCallback(defaultCallback)
+        defaultRegistered = true
+
+        val wifiRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        connectivity.registerNetworkCallback(wifiRequest, wifiCallback)
+        wifiRegistered = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "Maino WiFi Pilot", NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Maino WiFi Pilot",
+                NotificationManager.IMPORTANCE_LOW
+            )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -80,9 +120,13 @@ class NetworkWatchService : Service() {
     }
 
     override fun onDestroy() {
-        if (registered) {
-            try { connectivity.unregisterNetworkCallback(callback) } catch (_: Exception) { }
-            registered = false
+        if (defaultRegistered) {
+            try { connectivity.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) { }
+            defaultRegistered = false
+        }
+        if (wifiRegistered) {
+            try { connectivity.unregisterNetworkCallback(wifiCallback) } catch (_: Exception) { }
+            wifiRegistered = false
         }
         super.onDestroy()
     }
