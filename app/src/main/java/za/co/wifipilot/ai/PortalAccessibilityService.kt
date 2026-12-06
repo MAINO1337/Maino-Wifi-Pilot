@@ -59,7 +59,8 @@ class PortalAccessibilityService : AccessibilityService() {
                 recordClick(event)
             }
 
-            if (isWifiValidated()) {
+            val wifiValidated = isWifiValidated()
+            if (wifiValidated) {
                 replayedThisSession = false
                 if (!store.recordingArmed && recordedSteps.isNotEmpty()) {
                     recordedSteps.clear()
@@ -67,7 +68,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (likelyPortal && sameWifi) {
+            if (!wifiValidated && likelyPortal && sameWifi) {
                 if (store.autoReplayEnabled && !store.recordingArmed &&
                     !replayedThisSession && !replaying && store.loadSteps().isNotEmpty()) {
                     replayedThisSession = true
