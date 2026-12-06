@@ -68,6 +68,10 @@ internal class PortalWorkflowStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_REPLAY, false)
         set(value) { prefs.edit().putBoolean(KEY_AUTO_REPLAY, value).apply() }
 
+    var recordingPaused: Boolean
+        get() = prefs.getBoolean(KEY_RECORDING_PAUSED, false)
+        set(value) { prefs.edit().putBoolean(KEY_RECORDING_PAUSED, value).apply() }
+
     var profileSsid: String?
         get() = prefs.getString(KEY_SSID, null)
         private set(value) { prefs.edit().putString(KEY_SSID, value).apply() }
@@ -75,7 +79,7 @@ internal class PortalWorkflowStore(context: Context) {
     fun bindProfileToCurrentWifi(context: Context): Boolean {
         val ssid = currentSsid(context) ?: return false
         profileSsid = ssid
-        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
+        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_RECORDING_PAUSED, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
         return true
     }
 
@@ -94,6 +98,7 @@ internal class PortalWorkflowStore(context: Context) {
         prefs.edit()
             .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
             .putBoolean(KEY_RECORDING, false)
+            .putBoolean(KEY_RECORDING_PAUSED, false)
             .apply()
     }
 
@@ -107,6 +112,7 @@ internal class PortalWorkflowStore(context: Context) {
     companion object {
         private const val PREFS = "portal_login_workflow"
         private const val KEY_RECORDING = "recording_armed"
+        private const val KEY_RECORDING_PAUSED = "recording_paused"
         private const val KEY_AUTO_REPLAY = "auto_replay"
         private const val KEY_SSID = "profile_ssid"
         private const val KEY_STEPS = "click_steps"
