@@ -100,6 +100,7 @@ class PortalAccessibilityService : AccessibilityService() {
             val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
             val delay = if (lastRecordedClickAt == 0L) 0L else (now - lastRecordedClickAt).coerceIn(0L, 30_000L)
             recordedSteps += PortalClickStep(delay, viewId, label, className)
+            store.saveDraftSteps(recordedSteps)
             lastRecordedClickAt = now
         } finally {
             node.recycle()
