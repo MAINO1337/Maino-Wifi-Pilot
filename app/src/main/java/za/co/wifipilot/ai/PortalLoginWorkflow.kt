@@ -1,0 +1,124 @@
+package za.co.wifipilot.ai
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import java.util.Base64
+
+internal data class PortalClickStep(
+    val delayMs: Long,
+    val viewId: String,
+    val text: String,
+    val className: String
+)
+
+internal object PortalWorkflowCodec {
+    private val encoder = Base64.getUrlEncoder().withoutPadding()
+    private val decoder = Base64.getUrlDecoder()
+
+    fun encode(steps: List<PortalClickStep>): String = steps.joinToString("\n") { step ->
+        listOf(
+            step.delayMs.coerceIn(0L, 30_000L).toString(),
+            encodeField(step.viewId),
+            encodeField(step.text),
+            encodeField(step.className)
+        ).joinToString("|")
+    }
+
+    fun decode(value: String): List<PortalClickStep> = value.lineSequence()
+        .filter { it.isNotBlank() }
+        .take(MAX_STEPS)
+        .mapNotNull { line ->
+            val fields = line.split("|")
+            if (fields.size != 4) return@mapNotNull null
+            val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
+            if (delay < 0L) return@mapNotNull null
+            try {
+                PortalClickStep(
+                    delayMs = delay.coerceAtMost(30_000L),
+                    viewId = decodeField(fields[1]),
+                    text = decodeField(fields[2]),
+                    className = decodeField(fields[3])
+                )
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }.toList()
+
+    private fun encodeField(value: String): String =
+        encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
+
+    private fun decodeField(value: String): String =
+        String(decoder.decode(value), Charsets.UTF_8)
+
+    const val MAX_STEPS = 12
+}
+
+/**
+ * Stores only click selectors and timing. It deliberately does not record
+ * typed text, passwords, cookies, page contents, or form values.
+ */
+internal class PortalWorkflowStore(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    var recordingArmed: Boolean
+        get() = prefs.getBoolean(KEY_RECORDING, false)
+        set(value) { prefs.edit().putBoolean(KEY_RECORDING, value).apply() }
+
+    var autoReplayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_REPLAY, false)
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_REPLAY, value).apply() }
+
+    var profileSsid: String?
+        get() = prefs.getString(KEY_SSID, null)
+        private set(value) { prefs.edit().putString(KEY_SSID, value).apply() }
+
+    fun bindProfileToCurrentWifi(context: Context): Boolean {
+        val ssid = currentSsid(context) ?: return false
+        profileSsid = ssid
+        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
+        return true
+    }
+
+    fun isCurrentWifiProfile(context: Context): Boolean {
+        val expected = profileSsid ?: return false
+        return currentSsid(context) == expected
+    }
+
+    fun saveDraftSteps(steps: List<PortalClickStep>) {
+        prefs.edit()
+            .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
+            .apply()
+    }
+
+    fun saveSteps(steps: List<PortalClickStep>) {
+        prefs.edit()
+            .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
+            .putBoolean(KEY_RECORDING, false)
+            .apply()
+    }
+
+    fun loadSteps(): List<PortalClickStep> =
+        PortalWorkflowCodec.decode(prefs.getString(KEY_STEPS, "") ?: "")
+
+    fun clearProfile() {
+        prefs.edit().clear().apply()
+    }
+
+    companion object {
+        private const val PREFS = "portal_login_workflow"
+        private const val KEY_RECORDING = "recording_armed"
+        private const val KEY_AUTO_REPLAY = "auto_replay"
+        private const val KEY_SSID = "profile_ssid"
+        private const val KEY_STEPS = "click_steps"
+
+        @Suppress("DEPRECATION")
+        fun currentSsid(context: Context): String? {
+            val manager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return null
+            val raw = try { manager.connectionInfo?.ssid } catch (_: SecurityException) { null }
+                ?: return null
+            val value = raw.removeSurrounding("\"").trim()
+            return value.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+        }
+    }
+}

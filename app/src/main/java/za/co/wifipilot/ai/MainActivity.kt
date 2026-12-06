@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
     private var pendingPolicyRun = false
+    private lateinit var portalWorkflowStore: PortalWorkflowStore
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -69,6 +70,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        portalWorkflowStore = PortalWorkflowStore(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 48, 40, 32)
@@ -145,8 +147,27 @@ class MainActivity : Activity() {
             setOnClickListener { showShizukuSetup() }
         }
         val portal = Button(this).apply {
-            text = "Configure portal detection"
+            text = "Enable captive-portal accessibility"
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        val recordPortal = Button(this).apply {
+            text = "Record login for this Wi-Fi"
+            setOnClickListener { requestPortalRecordingPermission() }
+        }
+        val stopPortalRecording = Button(this).apply {
+            text = "Stop recording and save login"
+            setOnClickListener { stopPortalRecording() }
+        }
+        val autoPortal = Button(this).apply {
+            text = "Enable automatic portal replay"
+            setOnClickListener { togglePortalAutoReplay() }
+        }
+        val clearPortal = Button(this).apply {
+            text = "Clear saved portal login"
+            setOnClickListener {
+                portalWorkflowStore.clearProfile()
+                Toast.makeText(this@MainActivity, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
+            }
         }
         root.addView(heading)
         root.addView(subtitle)
@@ -161,6 +182,10 @@ class MainActivity : Activity() {
         root.addView(advanced)
         root.addView(runPolicy)
         root.addView(portal)
+        root.addView(recordPortal)
+        root.addView(stopPortalRecording)
+        root.addView(autoPortal)
+        root.addView(clearPortal)
         setContentView(root)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
@@ -171,6 +196,61 @@ class MainActivity : Activity() {
         super.onResume()
         if (::compatibility.isInitialized) refreshCompatibility()
         if (::systemAccess.isInitialized) refreshShizukuStatus()
+    }
+
+
+    private fun requestPortalRecordingPermission() {
+        if (Build.VERSION.SDK_INT >= 23 &&
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQUEST_PORTAL_LOCATION)
+            return
+        }
+        beginPortalRecording()
+    }
+
+    private fun beginPortalRecording() {
+        val bound = try { portalWorkflowStore.bindProfileToCurrentWifi(this) } catch (_: SecurityException) { false }
+        if (!bound) {
+            Toast.makeText(this, "Could not identify the connected Wi-Fi. Grant location permission and connect to the target Wi-Fi first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        portalWorkflowStore.autoReplayEnabled = false
+        portalWorkflowStore.recordingArmed = true
+        AlertDialog.Builder(this)
+            .setTitle("Record captive-portal login")
+            .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Return here and tap Stop recording and save login.")
+            .setPositiveButton("Open Internet controls") { _, _ ->
+                Android14Workarounds.openInternetPanel(this)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun stopPortalRecording() {
+        portalWorkflowStore.recordingArmed = false
+        val count = portalWorkflowStore.loadSteps().size
+        Toast.makeText(
+            this,
+            if (count > 0) "Saved $count portal button steps. Enable automatic replay when ready."
+            else "No button steps were captured. Enable Accessibility and record while the portal page is visible.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun togglePortalAutoReplay() {
+        val steps = portalWorkflowStore.loadSteps()
+        if (steps.isEmpty() || portalWorkflowStore.profileSsid == null) {
+            Toast.makeText(this, "Record and save a portal login first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        portalWorkflowStore.autoReplayEnabled = !portalWorkflowStore.autoReplayEnabled
+        Toast.makeText(
+            this,
+            if (portalWorkflowStore.autoReplayEnabled)
+                "Automatic replay enabled for the recorded Wi-Fi only. The portal screen must be opened by Android or brought into view."
+            else "Automatic portal replay disabled.",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun refreshCompatibility() {
@@ -308,7 +388,11 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == REQUEST_PORTAL_LOCATION && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            beginPortalRecording()
+        } else if (requestCode == REQUEST_PORTAL_LOCATION) {
+            Toast.makeText(this, "Location permission is required to bind the workflow to the current Wi-Fi SSID.", Toast.LENGTH_LONG).show()
+        } else if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
             Toast.makeText(this, "Allow notifications to see persistent monitoring status.", Toast.LENGTH_LONG).show()
@@ -317,6 +401,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_NOTIFICATIONS = 10
+        private const val REQUEST_PORTAL_LOCATION = 11
         private const val REQUEST_SHIZUKU = 7301
     }
 }
