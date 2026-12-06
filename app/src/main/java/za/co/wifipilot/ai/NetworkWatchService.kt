@@ -204,27 +204,35 @@ class NetworkWatchService : Service() {
         }
         policyExecutor.execute {
             try {
-                val report = service.applyMobileDataPolicy(wifiValidated)
-                lastPolicyState = wifiValidated
-                val confirmed = report.contains("setting_readback=MATCH")
-                getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID,
-                    buildNotification(
-                        if (confirmed) "Mobile data policy applied • setting read-back matched"
-                        else "Mobile data policy attempted • device did not confirm the setting"
-                    )
+                // Network callbacks can change state while a command is queued.
+                // Drop stale work before it reaches the Shizuku bridge.
+                val stillValid = MobileDataPolicyGate.shouldExecute(
+                    requestedWifiValidated = wifiValidated,
+                    currentWifiState = wifiState,
+                    fallbackDue = linkGuard.mobileDataFallbackDue
                 )
+                if (stillValid) {
+                    val report = service.applyMobileDataPolicy(wifiValidated)
+                    lastPolicyState = wifiValidated
+                    val confirmed = report.contains("setting_readback=MATCH")
+                    getSystemService(NotificationManager::class.java).notify(
+                        NOTIFICATION_ID,
+                        buildNotification(
+                            if (confirmed) "Mobile data policy applied • setting read-back matched"
+                            else "Mobile data policy attempted • device did not confirm the setting"
+                        )
+                    )
+                }
             } catch (_: Throwable) {
                 privilegedService = null
                 privilegedBinding = false
                 lastPolicyState = null
             } finally {
                 synchronized(this) { policyQueued = false }
-                val desiredWifiValidated = wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK
-                val policyDue = desiredWifiValidated || linkGuard.mobileDataFallbackDue
-                if (policyDue && lastPolicyState != desiredWifiValidated) {
-                    if (desiredWifiValidated) applyMobileDataPolicy(true)
-                    else applyMobileDataPolicy(false)
+                // Re-evaluate on the main thread after the in-flight command.
+                // This reconciles a network transition that happened during IPC.
+                mainHandler.post {
+                    if (::connectivity.isInitialized) scheduleMobileDataPolicy()
                 }
             }
         }
