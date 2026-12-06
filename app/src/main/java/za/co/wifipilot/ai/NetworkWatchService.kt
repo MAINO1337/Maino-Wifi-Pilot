@@ -15,17 +15,19 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import rikka.shizuku.Shizuku
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import android.provider.Settings
 
 /**
- * Event-driven observer for Wi-Fi and the active default route.
- *
- * Android owns association, saved-network selection and mobile-data radio
- * controls. This service monitors both transports and reports the required
- * data policy without pretending it can override system-only controls.
+ * Event-driven Wi-Fi observer. A short loss is given a 10-second grace window
+ * before enabling mobile data. Validated Wi-Fi immediately cancels the window.
+ * Android remains responsible for Wi-Fi association and network selection.
  */
 class NetworkWatchService : Service() {
     private lateinit var connectivity: ConnectivityManager
@@ -37,6 +39,14 @@ class NetworkWatchService : Service() {
     @Volatile private var lastPolicyState: Boolean? = null
     @Volatile private var policyQueued = false
     private val policyExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val linkGuard = SmartLinkGuard(GRACE_PERIOD_MS)
+    private val wifiNetworks = ConcurrentHashMap<Network, SmartConnectivityPolicy.WifiState>()
+
+    private val dataFallbackRunnable = Runnable {
+        scheduleMobileDataPolicy()
+        updateNotification()
+    }
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -47,12 +57,13 @@ class NetworkWatchService : Service() {
             privilegedService = IUserService.Stub.asInterface(binder)
             privilegedBinding = false
             lastPolicyState = null
-            applyMobileDataPolicy()
+            scheduleMobileDataPolicy()
             updateNotification()
         }
         override fun onServiceDisconnected(name: ComponentName) {
             privilegedService = null
             privilegedBinding = false
+            lastPolicyState = null
             updateNotification()
         }
     }
@@ -66,45 +77,47 @@ class NetworkWatchService : Service() {
     }
 
     private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            updateNotification()
-        }
-
-        override fun onLost(network: Network) {
-            updateNotification()
-        }
-
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            updateNotification()
-        }
-
-        override fun onUnavailable() {
-            updateNotification()
-        }
+        override fun onAvailable(network: Network) = updateNotification()
+        override fun onLost(network: Network) = updateNotification()
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = updateNotification()
+        override fun onUnavailable() = updateNotification()
     }
 
-    // This callback continues to observe Wi-Fi if Android selects cellular as default.
+    // Track every Wi-Fi Network independently: losing an old network must not
+    // overwrite a newer Wi-Fi connection that is still present.
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            wifiState = SmartConnectivityPolicy.WifiState.NO_INTERNET
-            updateNotification()
+            wifiNetworks[network] = SmartConnectivityPolicy.WifiState.NO_INTERNET
+            recomputeWifiState()
         }
 
         override fun onLost(network: Network) {
-            wifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED
-            updateNotification()
+            wifiNetworks.remove(network)
+            recomputeWifiState()
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            wifiState = when {
+            wifiNetworks[network] = when {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ->
                     SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ->
                     SmartConnectivityPolicy.WifiState.INTERNET_OK
                 else -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             }
-            updateNotification()
+            recomputeWifiState()
         }
+    }
+
+    private fun recomputeWifiState() {
+        wifiState = when {
+            wifiNetworks.values.any { it == SmartConnectivityPolicy.WifiState.INTERNET_OK } ->
+                SmartConnectivityPolicy.WifiState.INTERNET_OK
+            wifiNetworks.values.any { it == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL } ->
+                SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+            wifiNetworks.isNotEmpty() -> SmartConnectivityPolicy.WifiState.NO_INTERNET
+            else -> SmartConnectivityPolicy.WifiState.DISCONNECTED
+        }
+        updateNotification()
     }
 
     override fun onCreate() {
@@ -127,12 +140,14 @@ class NetworkWatchService : Service() {
             Shizuku.addBinderDeadListener(binderDeadListener)
             bindPrivilegedService()
         } catch (_: Throwable) { }
+        scheduleMobileDataPolicy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS) {
             lastPolicyState = null
             bindPrivilegedService()
+            scheduleMobileDataPolicy()
         }
         return START_STICKY
     }
@@ -151,9 +166,38 @@ class NetworkWatchService : Service() {
         catch (_: Throwable) { privilegedBinding = false; updateNotification() }
     }
 
-    private fun applyMobileDataPolicy() {
+    /**
+     * A validated Wi-Fi connection turns mobile data off immediately.
+     * Loss/unvalidated states get one 10-second grace window; a recovery within
+     * that window cancels fallback. Once the window expires, mobile data is
+     * enabled and remains so until validated Wi-Fi returns.
+     */
+    private fun scheduleMobileDataPolicy() {
+        val now = SystemClock.elapsedRealtime()
+        when (linkGuard.update(wifiState, now)) {
+            SmartLinkGuard.Action.DISABLE_MOBILE_DATA -> {
+                mainHandler.removeCallbacks(dataFallbackRunnable)
+                applyMobileDataPolicy(true)
+            }
+            SmartLinkGuard.Action.WAIT -> {
+                mainHandler.removeCallbacks(dataFallbackRunnable)
+                mainHandler.postDelayed(dataFallbackRunnable, linkGuard.remainingMs(now).coerceAtLeast(1L))
+            }
+            SmartLinkGuard.Action.ENABLE_MOBILE_DATA -> {
+                mainHandler.removeCallbacks(dataFallbackRunnable)
+                applyMobileDataPolicy(false)
+            }
+            SmartLinkGuard.Action.KEEP_CURRENT -> {
+                mainHandler.removeCallbacks(dataFallbackRunnable)
+                if (linkGuard.mobileDataFallbackDue && lastPolicyState == null) {
+                    applyMobileDataPolicy(false)
+                }
+            }
+        }
+    }
+
+    private fun applyMobileDataPolicy(wifiValidated: Boolean) {
         val service = privilegedService ?: return
-        val wifiValidated = wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK
         synchronized(this) {
             if (lastPolicyState == wifiValidated || policyQueued) return
             policyQueued = true
@@ -161,7 +205,6 @@ class NetworkWatchService : Service() {
         policyExecutor.execute {
             try {
                 val report = service.applyMobileDataPolicy(wifiValidated)
-                // Remember the attempted state even if read-back is unavailable, preventing command loops.
                 lastPolicyState = wifiValidated
                 val confirmed = report.contains("setting_readback=MATCH")
                 getSystemService(NotificationManager::class.java).notify(
@@ -177,8 +220,11 @@ class NetworkWatchService : Service() {
                 lastPolicyState = null
             } finally {
                 synchronized(this) { policyQueued = false }
-                if ((wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) != lastPolicyState) {
-                    applyMobileDataPolicy()
+                val desiredWifiValidated = wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK
+                val policyDue = desiredWifiValidated || linkGuard.mobileDataFallbackDue
+                if (policyDue && lastPolicyState != desiredWifiValidated) {
+                    if (desiredWifiValidated) applyMobileDataPolicy(true)
+                    else applyMobileDataPolicy(false)
                 }
             }
         }
@@ -209,42 +255,40 @@ class NetworkWatchService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = Notification.Builder(this, CHANNEL_ID)
-        return builder.setContentTitle(getString(R.string.app_name))
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setOngoing(true)
             .setContentIntent(settingsPendingIntent)
-            .addAction(
-                Notification.Action.Builder(
-                    null,
-                    "Internet controls",
-                    settingsPendingIntent
-                ).build()
-            )
+            .addAction(Notification.Action.Builder(null, "Internet controls", settingsPendingIntent).build())
             .build()
     }
 
     private fun updateNotification() {
+        if (!::connectivity.isInitialized) return
+        scheduleMobileDataPolicy()
         val decision = SmartConnectivityPolicy.evaluate(wifiState)
         val defaultNetwork = connectivity.activeNetwork
         val defaultCaps = defaultNetwork?.let { connectivity.getNetworkCapabilities(it) }
         val cellularIsDefault = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val route = if (cellularIsDefault) " • Android is routing through mobile data" else ""
+        val grace = if (wifiState != SmartConnectivityPolicy.WifiState.INTERNET_OK &&
+            !linkGuard.mobileDataFallbackDue) " • ${((linkGuard.remainingMs(SystemClock.elapsedRealtime()) + 999) / 1000)}s link grace" else ""
         val systemControl = if (privilegedService != null) " • Shizuku policy active" else " • waiting for Shizuku authorisation"
-        val message = decision.message + route + systemControl
-
         val shizukuStatus = when {
             privilegedService != null -> " • ADB automation connected"
             (try { Shizuku.pingBinder() } catch (_: Throwable) { false }) -> " • Shizuku permission/service required"
             else -> " • Shizuku unavailable"
         }
-        getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, buildNotification(message + shizukuStatus))
-        applyMobileDataPolicy()
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID,
+            buildNotification(decision.message + grace + route + systemControl + shizukuStatus)
+        )
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(dataFallbackRunnable)
         try { Shizuku.removeBinderReceivedListener(binderReceivedListener) } catch (_: Throwable) { }
         try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) { }
         if (privilegedBinding || privilegedService != null) {
@@ -267,6 +311,7 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
+        private const val GRACE_PERIOD_MS = 10_000L
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
     }
 }
