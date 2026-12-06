@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -31,11 +32,28 @@ class PortalAccessibilityService : AccessibilityService() {
     private var replaying = false
     private var replayedThisSession = false
     private var lastAlertElapsedMs = 0L
+    private var wifiCallbackRegistered = false
+    private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                replayedThisSession = false
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         store = PortalWorkflowStore(this)
         createNotificationChannel()
+        try {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .registerNetworkCallback(request, wifiValidationCallback)
+            wifiCallbackRegistered = true
+        } catch (_: Exception) { }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -223,6 +241,13 @@ class PortalAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (wifiCallbackRegistered) {
+            try {
+                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(wifiValidationCallback)
+            } catch (_: Exception) { }
+            wifiCallbackRegistered = false
+        }
         super.onDestroy()
     }
 
