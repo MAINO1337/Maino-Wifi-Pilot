@@ -4,26 +4,62 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var compatibility: TextView
     private lateinit var systemAccess: TextView
+    private var privilegedService: IUserService? = null
+    private var userServiceBinding = false
+    private var pendingPolicyRun = false
+
+    private val userServiceArgs = Shizuku.UserServiceArgs(
+        ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
+    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(1)
+
+    private val userServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            userServiceBinding = false
+            privilegedService = IUserService.Stub.asInterface(binder)
+            try {
+                val report = privilegedService?.systemStatus ?: "No service response"
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku UserService connected\\n$report"
+                if (pendingPolicyRun) {
+                    pendingPolicyRun = false
+                    executeMobileDataPolicy()
+                }
+            } catch (t: Throwable) {
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nUserService error: ${t.message}"
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            privilegedService = null
+            userServiceBinding = false
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nShizuku UserService disconnected."
+        }
+    }
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == REQUEST_SHIZUKU) {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
                 Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
+                if (pendingPolicyRun) bindPrivilegedService()
             } else {
                 Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
             }
@@ -99,6 +135,10 @@ class MainActivity : Activity() {
             text = "Open Android Internet controls"
             setOnClickListener { Android14Workarounds.openInternetPanel(this@MainActivity) }
         }
+        val runPolicy = Button(this).apply {
+            text = "Apply mobile-data policy now (ADB)"
+            setOnClickListener { requestMobileDataPolicy() }
+        }
         val advanced = Button(this).apply {
             text = "Set up Advanced System Access (Shizuku)"
             setOnClickListener { showShizukuSetup() }
@@ -118,6 +158,7 @@ class MainActivity : Activity() {
         root.addView(background)
         root.addView(internet)
         root.addView(advanced)
+        root.addView(runPolicy)
         root.addView(portal)
         setContentView(root)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -152,6 +193,57 @@ class MainActivity : Activity() {
             "ADVANCED SYSTEM ACCESS\n✓ Shizuku connected • UID $uid • permission granted\nSupported privileged actions can now be enabled."
         } else {
             "ADVANCED SYSTEM ACCESS\nShizuku connected • permission not yet granted\nTap setup and authorise Maino WiFi Pilot."
+        }
+    }
+
+    private fun requestMobileDataPolicy() {
+        pendingPolicyRun = true
+        bindPrivilegedService()
+    }
+
+    private fun bindPrivilegedService() {
+        val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        if (!ready) {
+            Toast.makeText(this, "Start Shizuku via Wireless debugging first.", Toast.LENGTH_LONG).show()
+            pendingPolicyRun = false
+            refreshShizukuStatus()
+            return
+        }
+        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
+        if (!granted) {
+            try { Shizuku.requestPermission(REQUEST_SHIZUKU) }
+            catch (_: Throwable) { pendingPolicyRun = false }
+            return
+        }
+        if (privilegedService != null) {
+            executeMobileDataPolicy()
+            return
+        }
+        if (!userServiceBinding) {
+            userServiceBinding = true
+            try { Shizuku.bindUserService(userServiceArgs, userServiceConnection) }
+            catch (t: Throwable) {
+                userServiceBinding = false
+                pendingPolicyRun = false
+                systemAccess.text = "ADVANCED SYSTEM ACCESS\\nCould not start UserService: ${t.message}"
+            }
+        }
+    }
+
+    private fun executeMobileDataPolicy() {
+        val service = privilegedService ?: run { pendingPolicyRun = true; bindPrivilegedService(); return }
+        val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val validatedWifi = connectivity.allNetworks.any { network ->
+            val caps = connectivity.getNetworkCapabilities(network)
+            caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+        try {
+            val report = service.applyMobileDataPolicy(validatedWifi)
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nWi-Fi internet validated: $validatedWifi\\n$report"
+        } catch (t: Throwable) {
+            systemAccess.text = "ADVANCED SYSTEM ACCESS\\nMobile-data operation failed: ${t.message}"
+            privilegedService = null
         }
     }
 
@@ -194,6 +286,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        if (userServiceBinding || privilegedService != null) {
+            try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Throwable) { }
+        }
         super.onDestroy()
     }
 
