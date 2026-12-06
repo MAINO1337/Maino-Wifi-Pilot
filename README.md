@@ -37,7 +37,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Validated Wi-Fi immediately cancels the fallback timer.
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
-- Accessibility-based captive-portal text detection only; no automatic clicking or credential submission.
+- Accessibility-based captive-portal text detection with a rate-limited user notification; no automatic clicking or credential submission.
 
 ## Tests
 
@@ -50,7 +50,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Cannot keep a radio associated with an access point that is physically out of range.
 - Cannot force Android to connect to an arbitrary saved SSID on Android 14.
 - Cannot guarantee stronger-network roaming; Android controls saved-network selection.
-- Captive portal recording/replay and encrypted credential storage are not implemented.
+- Captive portal recording/replay and encrypted credential storage are not implemented. Current portal support is detection and notification only.
 - HONOR battery-management behaviour and mobile-data control remain to be validated on the actual handset.
 
 ## Build
