@@ -12,7 +12,7 @@ class PrivilegedUserService : IUserService.Stub() {
         val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
         val sdk = runCommand("/system/bin/getprop", "ro.build.version.sdk")
         val mobile = runCommand("/system/bin/settings", "get", "global", "mobile_data")
-        return "uid=$uid; pid=${'${'}Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile"
+        return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile"
     }
 
     override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String {
@@ -40,7 +40,7 @@ class PrivilegedUserService : IUserService.Stub() {
         val exit = process.waitFor()
         if (exit == 0) output else "exit=$exit $output"
     } catch (t: Throwable) {
-        "ERROR:${'${'}t.javaClass.simpleName}:${'${'}t.message ?: "command failed"}"
+        "ERROR:${t.javaClass.simpleName}:${t.message ?: "command failed"}"
     }
 
     override fun destroy() { System.exit(0) }
