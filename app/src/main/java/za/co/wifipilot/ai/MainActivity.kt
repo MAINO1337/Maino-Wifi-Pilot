@@ -11,6 +11,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.Gravity
+import android.widget.ScrollView
+import android.provider.Settings
+import android.text.TextUtils
+import android.app.ActivityManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,6 +31,11 @@ class MainActivity : Activity() {
     private var userServiceBinding = false
     private var pendingPolicyRun = false
     private lateinit var portalWorkflowStore: PortalWorkflowStore
+    private lateinit var monitorIndicator: TextView
+    private lateinit var accessibilityIndicator: TextView
+    private lateinit var replayIndicator: TextView
+    private lateinit var batteryIndicator: TextView
+    private lateinit var shizukuIndicator: TextView
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -71,11 +80,17 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         portalWorkflowStore = PortalWorkflowStore(this)
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 48, 40, 32)
             gravity = Gravity.TOP
         }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(content, ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT))
+        }
+        val root = content
         val heading = TextView(this).apply {
             text = getString(R.string.app_name)
             textSize = 27f
@@ -103,6 +118,17 @@ class MainActivity : Activity() {
             setTextColor(0xFF526777.toInt())
             setPadding(0, 4, 0, 16)
         }
+        fun indicator(): TextView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(0xFF526777.toInt())
+            setPadding(0, 5, 0, 5)
+        }
+        val indicatorsTitle = TextView(this).apply { text = "LIVE FEATURE STATUS"; textSize = 12f; setTextColor(0xFF526777.toInt()); setPadding(0, 8, 0, 8) }
+        monitorIndicator = indicator()
+        accessibilityIndicator = indicator()
+        replayIndicator = indicator()
+        batteryIndicator = indicator()
+        shizukuIndicator = indicator()
         val start = Button(this).apply {
             text = "Start Smart Stay Alive"
             setOnClickListener {
@@ -118,6 +144,7 @@ class MainActivity : Activity() {
                 stopService(Intent(this@MainActivity, NetworkWatchService::class.java))
                 status.text = "● Monitoring stopped\nThe background observer has been stopped."
                 refreshCompatibility()
+                refreshFeatureIndicators()
             }
         }
         val battery = Button(this).apply {
@@ -172,6 +199,12 @@ class MainActivity : Activity() {
         root.addView(heading)
         root.addView(subtitle)
         root.addView(status)
+        root.addView(indicatorsTitle)
+        root.addView(monitorIndicator)
+        root.addView(accessibilityIndicator)
+        root.addView(replayIndicator)
+        root.addView(batteryIndicator)
+        root.addView(shizukuIndicator)
         root.addView(compatibility)
         root.addView(systemAccess)
         root.addView(start)
@@ -183,16 +216,18 @@ class MainActivity : Activity() {
         root.addView(runPolicy)
         root.addView(portal)
         root.addView(recordPortal)
-        setContentView(root)
+        setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
         refreshShizukuStatus()
+        refreshFeatureIndicators()
     }
 
     override fun onResume() {
         super.onResume()
         if (::compatibility.isInitialized) refreshCompatibility()
         if (::systemAccess.isInitialized) refreshShizukuStatus()
+        if (::monitorIndicator.isInitialized) refreshFeatureIndicators()
     }
 
 
@@ -290,6 +325,31 @@ class MainActivity : Activity() {
             else "Automatic portal replay disabled.",
             Toast.LENGTH_LONG
         ).show()
+    }
+
+    private fun refreshFeatureIndicators() {
+        if (!::portalWorkflowStore.isInitialized) return
+        val monitorRunning = try {
+            val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
+        } catch (_: Exception) { status.text.toString().contains("Smart Stay Alive active") }
+        setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
+        val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
+        val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+        val accessibilityOn = !TextUtils.isEmpty(enabled) && enabled.split(":").any { it.equals(serviceName, true) }
+        setIndicator(accessibilityIndicator, accessibilityOn, "Portal accessibility", if (accessibilityOn) "service enabled" else "not enabled")
+        val steps = portalWorkflowStore.loadSteps().size
+        val replayOn = portalWorkflowStore.autoReplayEnabled && steps > 0
+        setIndicator(replayIndicator, replayOn, "Captive portal auto-replay", when { replayOn -> "enabled • $steps saved interactions"; steps > 0 -> "off • $steps interactions saved"; else -> "not configured" })
+        val batteryOn = Android14Workarounds.batteryOptimizationIgnored(this)
+        setIndicator(batteryIndicator, batteryOn, "Background survival", if (batteryOn) "battery exemption active" else "battery optimisation may restrict background work")
+        val shizukuOn = try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
+        setIndicator(shizukuIndicator, shizukuOn, "Advanced system access", if (shizukuOn) "Shizuku authorised" else "not connected / not authorised")
+    }
+
+    private fun setIndicator(view: TextView, active: Boolean, label: String, detail: String) {
+        view.text = (if (active) "●" else "○") + "  " + label + "  •  " + detail
+        view.setTextColor(if (active) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
     }
 
     private fun refreshCompatibility() {
