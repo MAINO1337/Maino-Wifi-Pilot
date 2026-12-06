@@ -2,7 +2,6 @@ package za.co.wifipilot.ai
 
 import android.os.Process
 import android.system.Os
-import java.io.File
 
 /**
  * Runs inside Shizuku's UserService process under the granted shell/root identity.
