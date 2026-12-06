@@ -38,8 +38,9 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
 - Accessibility-based captive-portal detection and user-approved click-sequence recording/replay.
+- Floating recorder overlay with drag handle, elapsed timer, captured-step counter, pause/resume, minimise/expand and Stop & Save controls. The overlay is provided by the enabled Accessibility Service and remains available while the user navigates Android screens.
 - A portal workflow is bound to the current Wi-Fi SSID; it will not replay against a different SSID.
-- Recording stores button text, accessibility view IDs, control class and time between clicks. It does not capture typed values, passwords, cookies, or page contents.
+- Recording stores button text, accessibility view IDs, control class and time between clicks. The app's Captive Portal Recorder menu starts a session and opens the floating panel; the panel can be moved out of the way while the portal is completed. It does not capture typed values, passwords, cookies, or page contents.
 - Replay is opt-in and only runs when the matching captive-portal UI is visible to the enabled Accessibility Service.
 - Replay stops if a recorded control cannot be matched uniquely and safely; it waits for Android's Wi-Fi validation before declaring the login complete.
 - A successful validated Wi-Fi session resets the replay guard so a later portal expiry can trigger the workflow again.
