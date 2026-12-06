@@ -28,9 +28,8 @@ class PortalAccessibilityService : AccessibilityService() {
         if (event == null) return
         val root = rootInActiveWindow ?: return
         try {
-            val pageText = collectText(root).lowercase()
-            val likelyPortal = PORTAL_MARKERS.any(pageText::contains)
-            if (likelyPortal) notifyPortalDetected()
+            val pageText = collectText(root)
+            if (PortalTextDetector.isLikelyPortal(pageText)) notifyPortalDetected()
         } finally {
             root.recycle()
         }
@@ -96,9 +95,5 @@ class PortalAccessibilityService : AccessibilityService() {
         private const val CHANNEL_ID = "maino_wifi_portal_alerts"
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
-        private val PORTAL_MARKERS = listOf(
-            "sign in to network", "captive portal", "log in to",
-            "terms and conditions", "connect to wi-fi"
-        )
     }
 }
