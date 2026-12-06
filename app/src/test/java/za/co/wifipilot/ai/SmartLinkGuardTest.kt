@@ -1,0 +1,44 @@
+package za.co.wifipilot.ai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SmartLinkGuardTest {
+    private val guard = SmartLinkGuard(10_000L)
+
+    @Test fun briefLossWaitsWithoutChangingMobileData() {
+        assertEquals(SmartLinkGuard.Action.WAIT, guard.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 1_000L))
+        assertEquals(10_000L, guard.remainingMs(1_000L))
+        assertEquals(SmartLinkGuard.Action.WAIT, guard.update(SmartConnectivityPolicy.WifiState.NO_INTERNET, 5_000L))
+        assertFalse(guard.mobileDataFallbackDue)
+    }
+
+    @Test fun recoveryWithinGraceCancelsFallbackAndDisablesData() {
+        assertEquals(SmartLinkGuard.Action.WAIT, guard.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 0L))
+        assertEquals(SmartLinkGuard.Action.DISABLE_MOBILE_DATA, guard.update(SmartConnectivityPolicy.WifiState.INTERNET_OK, 4_000L))
+        assertEquals(0L, guard.remainingMs(4_000L))
+        assertFalse(guard.mobileDataFallbackDue)
+    }
+
+    @Test fun persistentLossEnablesDataAfterTenSeconds() {
+        assertEquals(SmartLinkGuard.Action.WAIT, guard.update(SmartConnectivityPolicy.WifiState.NO_INTERNET, 100L))
+        assertEquals(SmartLinkGuard.Action.ENABLE_MOBILE_DATA, guard.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 10_100L))
+        assertTrue(guard.mobileDataFallbackDue)
+        assertEquals(SmartLinkGuard.Action.KEEP_CURRENT, guard.update(SmartConnectivityPolicy.WifiState.NO_INTERNET, 20_000L))
+    }
+
+    @Test fun validatedWifiImmediatelyResetsAnExpiredFallback() {
+        guard.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 0L)
+        guard.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 10_000L)
+        assertTrue(guard.mobileDataFallbackDue)
+        assertEquals(SmartLinkGuard.Action.DISABLE_MOBILE_DATA, guard.update(SmartConnectivityPolicy.WifiState.INTERNET_OK, 10_001L))
+        assertFalse(guard.mobileDataFallbackDue)
+    }
+
+    @Test fun zeroGracePeriodFallsBackImmediately() {
+        val immediate = SmartLinkGuard(0L)
+        assertEquals(SmartLinkGuard.Action.ENABLE_MOBILE_DATA, immediate.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 0L))
+    }
+}
