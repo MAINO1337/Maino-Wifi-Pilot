@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    buildFeatures { aidl = true }
     namespace = "za.co.wifipilot.ai"
     compileSdk = 35
 
