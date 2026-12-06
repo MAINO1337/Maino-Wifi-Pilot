@@ -84,6 +84,12 @@ internal class PortalWorkflowStore(context: Context) {
         return currentSsid(context) == expected
     }
 
+    fun saveDraftSteps(steps: List<PortalClickStep>) {
+        prefs.edit()
+            .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
+            .apply()
+    }
+
     fun saveSteps(steps: List<PortalClickStep>) {
         prefs.edit()
             .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
