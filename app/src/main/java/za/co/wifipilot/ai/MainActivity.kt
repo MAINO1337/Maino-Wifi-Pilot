@@ -151,8 +151,8 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val recordPortal = Button(this).apply {
-            text = "Record login for this Wi-Fi"
-            setOnClickListener { requestPortalRecordingPermission() }
+            text = "Open Captive Portal Recorder"
+            setOnClickListener { showPortalRecorderMenu() }
         }
         val stopPortalRecording = Button(this).apply {
             text = "Stop recording and save login"
@@ -183,9 +183,6 @@ class MainActivity : Activity() {
         root.addView(runPolicy)
         root.addView(portal)
         root.addView(recordPortal)
-        root.addView(stopPortalRecording)
-        root.addView(autoPortal)
-        root.addView(clearPortal)
         setContentView(root)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
@@ -198,6 +195,27 @@ class MainActivity : Activity() {
         if (::systemAccess.isInitialized) refreshShizukuStatus()
     }
 
+
+    private fun showPortalRecorderMenu() {
+        val steps = portalWorkflowStore.loadSteps()
+        val network = portalWorkflowStore.profileSsid ?: "No Wi-Fi profile saved"
+        val state = if (portalWorkflowStore.autoReplayEnabled) "Automatic replay: ON" else "Automatic replay: OFF"
+        AlertDialog.Builder(this)
+            .setTitle("Captive Portal Recorder")
+            .setMessage("Saved network: $network\nSaved interactions: ${steps.size}\n$state\n\nRecord a new login once, then use automatic replay for later portal sessions.")
+            .setItems(arrayOf("Start a new recording", "Toggle automatic replay", "Clear saved workflow")) { _, choice ->
+                when (choice) {
+                    0 -> requestPortalRecordingPermission()
+                    1 -> togglePortalAutoReplay()
+                    2 -> {
+                        portalWorkflowStore.clearProfile()
+                        Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
 
     private fun requestPortalRecordingPermission() {
         if (Build.VERSION.SDK_INT >= 23 &&
@@ -215,7 +233,9 @@ class MainActivity : Activity() {
             return
         }
         portalWorkflowStore.autoReplayEnabled = false
+        portalWorkflowStore.recordingPaused = false
         portalWorkflowStore.recordingArmed = true
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_REFRESH_RECORDER).setPackage(packageName))
         AlertDialog.Builder(this)
             .setTitle("Record captive-portal login")
             .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Return here and tap Stop recording and save login.")
@@ -228,6 +248,8 @@ class MainActivity : Activity() {
 
     private fun stopPortalRecording() {
         portalWorkflowStore.recordingArmed = false
+        portalWorkflowStore.saveSteps(portalWorkflowStore.loadSteps())
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(packageName))
         val count = portalWorkflowStore.loadSteps().size
         Toast.makeText(
             this,
