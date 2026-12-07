@@ -199,7 +199,8 @@ class NetworkWatchService : Service() {
             }
             SmartLinkGuard.Action.KEEP_CURRENT -> {
                 mainHandler.removeCallbacks(dataFallbackRunnable)
-                if (linkGuard.mobileDataFallbackDue && lastPolicyState == null) {
+                if (linkGuard.mobileDataFallbackDue &&
+                    lastPolicyState == null && retryWifiValidated == null) {
                     applyMobileDataPolicy(false)
                 }
             }
