@@ -437,11 +437,20 @@ class MainActivity : Activity() {
         val band = prefs.getString("wifi_band", "unknown band") ?: "unknown band"
         val transition = prefs.getString("last_wifi_transition", "No transition recorded") ?: "No transition recorded"
         val graceRemaining = prefs.getLong("link_grace_remaining_ms", -1L)
+        val healthScore = prefs.getInt("wifi_health_score", -1)
+        val healthTrend = prefs.getString("wifi_health_trend", "INSUFFICIENT_DATA") ?: "INSUFFICIENT_DATA"
+        val healthSamples = prefs.getInt("wifi_health_sample_count", 0)
+        val weakPercent = prefs.getInt("wifi_health_weak_percent", 0)
+        val unvalidatedPercent = prefs.getInt("wifi_health_unvalidated_percent", 0)
         linkIntelligenceIndicator.text = buildString {
             append("LIVE LINK INTELLIGENCE\\n")
             append("Wi-Fi state: ").append(wifiState).append("\\n")
             append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\\n")
             append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\\n")
+            append("24h link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
+                .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\\n")
+            append("History: ").append(healthSamples).append("/288 samples • weak signal ")
+                .append(weakPercent).append("% • no internet ").append(unvalidatedPercent).append("%\\n")
             append("Last transition: ").append(transition)
             if (graceRemaining >= 0L) append("\\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
         }
