@@ -17,6 +17,19 @@ class PortalTextDetectorTest {
         assertTrue(PortalTextDetector.isLikelyPortal("I accept the Terms and Conditions"))
     }
 
+    @Test fun detectsWorkGuestPortalVisitorFlow() {
+        assertTrue(PortalTextDetector.isLikelyPortal("I'm just visiting  Continue"))
+    }
+
+    @Test fun detectsVisitorAccessAndSignInRequiredVariants() {
+        assertTrue(PortalTextDetector.isLikelyPortal("Visitor access — sign in required"))
+        assertTrue(PortalTextDetector.isLikelyPortal("You must sign in to connect to the internet"))
+    }
+
+    @Test fun doesNotTreatContinueAloneAsPortal() {
+        assertFalse(PortalTextDetector.isLikelyPortal("Continue"))
+    }
+
     @Test fun ignoresOrdinaryWebPageText() {
         assertFalse(PortalTextDetector.isLikelyPortal("Welcome to the hotel guest information page"))
     }
