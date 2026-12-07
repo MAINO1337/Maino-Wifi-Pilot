@@ -232,23 +232,44 @@ class MainActivity : Activity() {
         val steps = portalWorkflowStore.loadSteps()
         val network = portalWorkflowStore.profileSsid ?: "No Wi-Fi profile saved"
         val state = if (portalWorkflowStore.autoReplayEnabled) "Automatic replay: ON" else "Automatic replay: OFF"
-        AlertDialog.Builder(this)
-            .setTitle("Captive Portal Recorder")
-            .setMessage("Saved network: $network\nSaved interactions: ${steps.size}\n$state\n\nRecord a new login once, then use automatic replay for later portal sessions.")
-            .setItems(arrayOf("Start a new recording", "Toggle automatic replay", "Review saved interactions", "Clear saved workflow")) { _, choice ->
-                when (choice) {
-                    0 -> requestPortalRecordingPermission()
-                    1 -> togglePortalAutoReplay()
-                    2 -> showPortalWorkflowReview()
-                    3 -> {
-                        portalWorkflowStore.clearProfile()
-                        refreshFeatureIndicators()
-                        Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
-                    }
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 8, 40, 8)
+        }
+        menu.addView(TextView(this).apply {
+            text = "Saved network: $network\\nSaved interactions: ${steps.size}\\n$state"
+            textSize = 14f
+            setTextColor(0xFF526777.toInt())
+            setPadding(0, 0, 0, 18)
+        })
+        lateinit var dialog: AlertDialog
+        fun addAction(label: String, action: () -> Unit) {
+            menu.addView(Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
-            }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 })
+        }
+        addAction("Start a new recording") { requestPortalRecordingPermission() }
+        addAction("Toggle automatic replay") { togglePortalAutoReplay() }
+        addAction("Review saved interactions") { showPortalWorkflowReview() }
+        addAction("Clear saved workflow") {
+            portalWorkflowStore.clearProfile()
+            refreshFeatureIndicators()
+            Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Captive Portal Recorder")
+            .setView(menu)
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        dialog.show()
     }
 
     private fun showPortalWorkflowReview() {
