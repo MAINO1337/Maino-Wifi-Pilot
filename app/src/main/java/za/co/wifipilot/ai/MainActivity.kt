@@ -579,7 +579,6 @@ class MainActivity : Activity() {
             try { Shizuku.bindUserService(userServiceArgs, userServiceConnection) }
             catch (t: Throwable) {
                 userServiceBinding = false
-                pendingPolicyRun = false
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nCould not start UserService: ${t.message}"
             }
         }
