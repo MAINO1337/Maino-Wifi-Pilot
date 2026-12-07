@@ -55,8 +55,8 @@ internal object WifiLinkHistory {
         return combined.asSequence()
             .filter { it.timestampMs >= cutoff }
             .sortedBy { it.timestampMs }
-            .takeLast(MAX_SAMPLES)
             .toList()
+            .takeLast(MAX_SAMPLES)
     }
 
     fun analyse(samples: List<Sample>): Summary? {
