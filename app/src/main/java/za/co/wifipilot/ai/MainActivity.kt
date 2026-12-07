@@ -32,8 +32,7 @@ class MainActivity : Activity() {
     private lateinit var systemAccess: TextView
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
-    private var pendingPolicyRun = false
-    private var pendingManualMobileData: Boolean? = null
+    private lateinit var smartMobileDataToggle: Button
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
     private lateinit var accessibilityIndicator: TextView
@@ -65,11 +64,7 @@ class MainActivity : Activity() {
                 val report = privilegedService?.systemStatus ?: "No service response"
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku UserService connected\n$report"
                 when {
-                    pendingManualMobileData != null -> executeManualMobileData(pendingManualMobileData!!)
-                    pendingPolicyRun -> {
-                        pendingPolicyRun = false
-                        executeMobileDataPolicy()
-                    }
+                    getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false) -> executeMobileDataPolicy()
                 }
             } catch (t: Throwable) {
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nUserService error: ${t.message}"
@@ -88,7 +83,7 @@ class MainActivity : Activity() {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
                 Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
-                if (pendingPolicyRun || pendingManualMobileData != null) bindPrivilegedService()
+                if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) bindPrivilegedService()
                 refreshBackgroundPrivilegedAccess()
             } else {
                 Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
@@ -170,17 +165,9 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val runPolicy = Button(this).apply {
-            text = "Apply automatic mobile-data policy now"
-            setOnClickListener { requestMobileDataPolicy() }
-        }
-        val mobileDataOn = Button(this).apply {
-            text = "Turn mobile data ON now"
-            setOnClickListener { requestManualMobileData(true) }
-        }
-        val mobileDataOff = Button(this).apply {
-            text = "Turn mobile data OFF now"
-            setOnClickListener { requestManualMobileData(false) }
+        smartMobileDataToggle = Button(this).apply {
+            isAllCaps = false
+            setOnClickListener { toggleSmartMobileData() }
         }
         val phoneMac = Button(this).apply {
             text = "Use Phone MAC for current Wi-Fi"
@@ -237,9 +224,7 @@ class MainActivity : Activity() {
         root.addView(battery)
         root.addView(section("3  •  ADVANCED ACCESS & MOBILE DATA"))
         root.addView(advanced)
-        root.addView(runPolicy)
-        root.addView(mobileDataOn)
-        root.addView(mobileDataOff)
+        root.addView(smartMobileDataToggle)
         root.addView(phoneMac)
         root.addView(section("4  •  CAPTIVE PORTAL AUTOMATION"))
         root.addView(portal)
@@ -441,7 +426,10 @@ class MainActivity : Activity() {
         val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
         val policyTarget = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
         val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
-        val dataControllerActive = monitorRunning && bridgeBound && policyConfirmed
+        val smartMobileDataEnabled = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        val dataControllerActive = smartMobileDataEnabled && monitorRunning && bridgeBound && policyConfirmed
+        smartMobileDataToggle.text = if (smartMobileDataEnabled) "Smart Mobile Data: ON" else "Smart Mobile Data: OFF"
+        smartMobileDataToggle.setTextColor(if (smartMobileDataEnabled) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
         val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
         val rssi = prefs.getInt("wifi_rssi_dbm", -127)
         val signalQuality = prefs.getString("wifi_signal_quality", "UNKNOWN") ?: "UNKNOWN"
@@ -468,8 +456,8 @@ class MainActivity : Activity() {
             }).append("\n")
             append(if (monitorRunning) "✓" else "✕").append(" Network monitor running\n")
             append(if (dataControllerActive) "✓" else "✕")
-                .append(" Mobile-data automation: ")
-                .append(if (dataControllerActive) "ARMED" else "NOT ACTIVE")
+                .append(" Smart Mobile Data: ").append(if (smartMobileDataEnabled) "ENABLED" else "DISABLED")
+                .append(" • controller ").append(if (dataControllerActive) "ARMED" else "NOT READY")
                 .append("\nMobile-data target: ").append(policyTarget)
                 .append("\nSwitch read-back: ")
                 .append(if (policyConfirmed) policy else "PENDING / NOT CONFIRMED")
@@ -533,39 +521,28 @@ class MainActivity : Activity() {
             startService(intent)
         }
     }
-    private fun requestMobileDataPolicy() {
-        pendingPolicyRun = true
-        bindPrivilegedService()
-    }
-
-    private fun requestManualMobileData(enabled: Boolean) {
-        pendingManualMobileData = enabled
-        bindPrivilegedService()
-    }
-
-    private fun executeManualMobileData(enabled: Boolean) {
-        val service = privilegedService ?: return
-        pendingManualMobileData = null
-        Thread {
-            try {
-                val report = service.setMobileDataEnabled(enabled)
-                val confirmed = report.contains("setting_readback=MATCH")
-                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
-                    .putString("mobile_data_target", if (enabled) "ON" else "OFF")
-                    .putString("mobile_data_policy", if (confirmed) if (enabled) "ON" else "OFF" else "UNCONFIRMED")
-                    .putBoolean("mobile_data_confirmed", confirmed)
-                    .putString("mobile_data_report", report.take(700))
-                    .apply()
-                runOnUiThread {
-                    systemAccess.text = "ADVANCED SYSTEM ACCESS\nManual mobile-data request: " + (if (enabled) "ON" else "OFF") + "\n" + report
-                    Toast.makeText(this, if (confirmed) "Mobile-data setting read-back matched. Verify actual cellular connectivity." else "Android did not confirm the mobile-data setting. See diagnostic report.", Toast.LENGTH_LONG).show()
-                    refreshShizukuStatus()
-                    refreshFeatureIndicators()
-                }
-            } catch (t: Throwable) {
-                runOnUiThread { systemAccess.text = "ADVANCED SYSTEM ACCESS\nManual mobile-data operation failed: " + t.message }
+    private fun toggleSmartMobileData() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        prefs.edit().putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, enabled).apply()
+        if (enabled) {
+            Toast.makeText(this, "Smart Mobile Data enabled. Starting network monitoring if needed.", Toast.LENGTH_LONG).show()
+            if (!isMonitorRunning()) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                } else startMonitor()
+            } else {
+                startService(Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_SMART_MOBILE_DATA_CHANGED))
             }
-        }.start()
+        } else {
+            Toast.makeText(this, "Smart Mobile Data disabled. Maino will leave the mobile-data switch unchanged.", Toast.LENGTH_LONG).show()
+            if (isMonitorRunning()) {
+                startService(Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_SMART_MOBILE_DATA_CHANGED))
+            }
+        }
+        refreshFeatureIndicators()
+        refreshShizukuStatus()
     }
 
     private fun showPhoneMacInstructions() {
@@ -584,19 +561,17 @@ class MainActivity : Activity() {
         val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
         if (!ready) {
             Toast.makeText(this, "Start Shizuku via Wireless debugging first.", Toast.LENGTH_LONG).show()
-            pendingPolicyRun = false
             refreshShizukuStatus()
             return
         }
         val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
         if (!granted) {
             try { Shizuku.requestPermission(REQUEST_SHIZUKU) }
-            catch (_: Throwable) { pendingPolicyRun = false }
+            catch (_: Throwable) { }
             return
         }
         if (privilegedService != null) {
-            if (pendingManualMobileData != null) executeManualMobileData(pendingManualMobileData!!)
-            else executeMobileDataPolicy()
+            if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) executeMobileDataPolicy()
             return
         }
         if (!userServiceBinding) {
@@ -611,7 +586,8 @@ class MainActivity : Activity() {
     }
 
     private fun executeMobileDataPolicy() {
-        val service = privilegedService ?: run { pendingPolicyRun = true; bindPrivilegedService(); return }
+        if (!getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) return
+        val service = privilegedService ?: run { bindPrivilegedService(); return }
         val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val validatedWifi = connectivity.allNetworks.any { network ->
             val caps = connectivity.getNetworkCapabilities(network)
