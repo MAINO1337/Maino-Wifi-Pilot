@@ -53,6 +53,9 @@ class MainActivitySmokeTest {
                 assertTrue("Controls must follow execution order: $positions", positions.zipWithNext().all { it.first < it.second })
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
+                assertFalse(labels.any { it.contains("Turn mobile data ON now") || it.contains("Turn mobile data OFF now") })
+                assertTrue("Only the Smart Mobile Data automation toggle should be present",
+                    labels.any { it == "Smart Mobile Data: ON" || it == "Smart Mobile Data: OFF" })
                 assertFalse(labels.any { it.equals("Emergency stop", ignoreCase = true) })
             }
         }
