@@ -44,7 +44,6 @@ class NetworkWatchService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val linkGuard = SmartLinkGuard(GRACE_PERIOD_MS)
     private val wifiNetworks = ConcurrentHashMap<Network, SmartConnectivityPolicy.WifiState>()
-    private var lastPublishedWifiState: SmartConnectivityPolicy.WifiState? = null
 
     private val dataFallbackRunnable = Runnable {
         scheduleMobileDataPolicy()
@@ -55,10 +54,17 @@ class NetworkWatchService : Service() {
         retryWifiValidated?.let { applyMobileDataPolicy(it) }
     }
 
+    private val linkSampleRunnable = object : Runnable {
+        override fun run() {
+            if (::connectivity.isInitialized) publishWifiTelemetry()
+            mainHandler.postDelayed(this, LINK_SAMPLE_TICK_MS)
+        }
+    }
+
     // Recover the privileged bridge after a delayed Shizuku start or daemon restart.
     private val shizukuRetryRunnable = object : Runnable {
         override fun run() {
-            if (privilegedService == null) {
+            if (isSmartMobileDataEnabled() && privilegedService == null) {
                 if (privilegedBinding &&
                     SystemClock.elapsedRealtime() - privilegedBindStartedAtMs >= SHIZUKU_BIND_TIMEOUT_MS) {
                     privilegedBinding = false
@@ -91,7 +97,7 @@ class NetworkWatchService : Service() {
         }
     }
 
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { bindPrivilegedService() }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { if (isSmartMobileDataEnabled()) bindPrivilegedService() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         privilegedService = null
         privilegedBinding = false
@@ -169,7 +175,30 @@ class NetworkWatchService : Service() {
             else -> "unknown band"
         }
         val quality = WifiSignalPolicy.classify(rssi)
-        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val lastSampleElapsed = prefs.getLong("wifi_link_history_last_sample_elapsed", 0L)
+        if (lastSampleElapsed == 0L || nowElapsed < lastSampleElapsed ||
+            nowElapsed - lastSampleElapsed >= LINK_SAMPLE_INTERVAL_MS) {
+            val history = WifiLinkHistory.decode(prefs.getString("wifi_link_history", null))
+            val updatedHistory = WifiLinkHistory.append(
+                history,
+                WifiLinkHistory.Sample(System.currentTimeMillis(), rssi,
+                    wifiState)
+            )
+            val summary = WifiLinkHistory.analyse(updatedHistory)
+            prefs.edit()
+                .putString("wifi_link_history", WifiLinkHistory.encode(updatedHistory))
+                .putLong("wifi_link_history_last_sample_elapsed", nowElapsed)
+                .putInt("wifi_health_sample_count", summary?.sampleCount ?: 0)
+                .putInt("wifi_health_score", summary?.score ?: -1)
+                .putString("wifi_health_trend", summary?.trend?.name ?: "INSUFFICIENT_DATA")
+                .putInt("wifi_health_weak_percent", summary?.weakSignalPercent ?: 0)
+                .putInt("wifi_health_unvalidated_percent", summary?.unvalidatedPercent ?: 0)
+                .putLong("wifi_health_updated_ms", System.currentTimeMillis())
+                .apply()
+        }
+        prefs.edit()
             .putInt("wifi_rssi_dbm", rssi)
             .putInt("wifi_signal_level", level)
             .putString("wifi_signal_quality", quality)
@@ -199,8 +228,11 @@ class NetworkWatchService : Service() {
         try {
             Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
             Shizuku.addBinderDeadListener(binderDeadListener)
-            bindPrivilegedService()
+            if (isSmartMobileDataEnabled()) bindPrivilegedService()
         } catch (_: Throwable) { }
+        publishWifiTelemetry()
+        mainHandler.removeCallbacks(linkSampleRunnable)
+        mainHandler.postDelayed(linkSampleRunnable, LINK_SAMPLE_TICK_MS)
         scheduleMobileDataPolicy()
         mainHandler.removeCallbacks(shizukuRetryRunnable)
         mainHandler.postDelayed(shizukuRetryRunnable, SHIZUKU_RETRY_MS)
@@ -221,7 +253,7 @@ class NetworkWatchService : Service() {
     }
 
     private fun bindPrivilegedService() {
-        if (privilegedService != null || privilegedBinding) return
+        if (!isSmartMobileDataEnabled() || privilegedService != null || privilegedBinding) return
         val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
         if (!ready) {
             publishRuntimeStatus("SHIZUKU_NOT_RUNNING")
@@ -434,14 +466,20 @@ class NetworkWatchService : Service() {
             .apply()
         val grace = if (graceRemaining > 0L) " • ${((graceRemaining + 999) / 1000)}s link grace" else ""
         val systemControl = if (privilegedService != null) " • Shizuku policy active" else " • waiting for Shizuku authorisation"
+        val smartDataEnabled = isSmartMobileDataEnabled()
         val shizukuStatus = when {
             privilegedService != null -> " • ADB automation connected"
             (try { Shizuku.pingBinder() } catch (_: Throwable) { false }) -> " • Shizuku permission/service required"
             else -> " • Shizuku unavailable"
         }
+        val notificationText = if (!smartDataEnabled) {
+            "Smart Mobile Data OFF • Wi-Fi link monitoring active"
+        } else {
+            decision.message + grace + route + systemControl + shizukuStatus
+        }
         getSystemService(NotificationManager::class.java).notify(
             NOTIFICATION_ID,
-            buildNotification(decision.message + grace + route + systemControl + shizukuStatus)
+            buildNotification(notificationText)
         )
     }
 
@@ -449,6 +487,7 @@ class NetworkWatchService : Service() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
         mainHandler.removeCallbacks(policyRetryRunnable)
         mainHandler.removeCallbacks(shizukuRetryRunnable)
+        mainHandler.removeCallbacks(linkSampleRunnable)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("monitor_running", false)
             .apply()
@@ -478,6 +517,8 @@ class NetworkWatchService : Service() {
         private const val SHIZUKU_RETRY_MS = 15_000L
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
+        private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
+        private const val LINK_SAMPLE_TICK_MS = 60 * 1_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val PREF_SMART_MOBILE_DATA_ENABLED = "smart_mobile_data_enabled"
         const val ACTION_SMART_MOBILE_DATA_CHANGED = "za.co.wifipilot.ai.SMART_MOBILE_DATA_CHANGED"
