@@ -511,8 +511,17 @@ class NetworkWatchService : Service() {
         val decision = SmartConnectivityPolicy.evaluate(wifiState)
         val defaultNetwork = connectivity.activeNetwork
         val defaultCaps = defaultNetwork?.let { connectivity.getNetworkCapabilities(it) }
-        val cellularIsDefault = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        val route = if (cellularIsDefault) " • Android is routing through mobile data" else ""
+        val defaultRoute = DefaultRouteClassifier.classify(
+            hasWifi = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+            hasCellular = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        )
+        val cellularIsDefault = defaultRoute == DefaultRouteClassifier.Route.CELLULAR ||
+            defaultRoute == DefaultRouteClassifier.Route.MULTI_TRANSPORT
+        val route = if (cellularIsDefault) " • Android default route includes mobile data" else ""
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("default_route_transport", defaultRoute.name)
+            .putLong("default_route_updated_elapsed", SystemClock.elapsedRealtime())
+            .apply()
         val graceRemaining = if (wifiState != SmartConnectivityPolicy.WifiState.INTERNET_OK &&
             !linkGuard.mobileDataFallbackDue) linkGuard.remainingMs(SystemClock.elapsedRealtime()) else 0L
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
