@@ -46,7 +46,9 @@ class PortalAccessibilityService : AccessibilityService() {
     private var lastRecordedClickAt = 0L
     private data class PhysicalTap(
         val xPx: Int, val yPx: Int, val eventTimeMs: Long,
-        val widthPx: Int, val heightPx: Int, val rotation: Int
+        val widthPx: Int, val heightPx: Int, val rotation: Int,
+        val packageName: String, val viewId: String, val label: String,
+        val className: String, val eligibleTarget: Boolean
     )
     private val pendingPhysicalTaps = mutableListOf<PhysicalTap>()
     private var diagnosticPhysicalTaps = 0
@@ -249,7 +251,47 @@ class PortalAccessibilityService : AccessibilityService() {
         val y = event.rawY.toInt()
         if (width <= 0 || height <= 0 || x !in 0 until width || y !in 0 until height) return
         val rotation = try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
-        val tap = PhysicalTap(x, y, event.eventTime, width, height, rotation)
+        var targetPackage = ""
+        var targetViewId = ""
+        var targetLabel = "WebView control"
+        var targetClass = "WebView"
+        var eligibleTarget = false
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null) {
+            try {
+                targetPackage = activeRoot.packageName?.toString().orEmpty()
+                val source = findNodeAtPoint(activeRoot, x, y)
+                if (source != null) {
+                    var target = source
+                    try {
+                        for (depth in 0 until 5) {
+                            if (target.isClickable || target.isEditable) break
+                            val parent = target.parent ?: break
+                            if (target !== source) target.recycle()
+                            target = parent
+                        }
+                        val className = target.className?.toString().orEmpty()
+                        val editable = target.isEditable || className.contains("EditText", true) ||
+                            className.contains("Password", true)
+                        eligibleTarget = !editable && (target.isClickable || source.isClickable)
+                        targetClass = className
+                        targetViewId = target.viewIdResourceName.orEmpty()
+                        targetLabel = target.text?.toString()?.trim().orEmpty()
+                            .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
+                            .ifBlank { "WebView control" }
+                    } finally {
+                        if (target !== source) target.recycle()
+                        source.recycle()
+                    }
+                }
+            } finally {
+                activeRoot.recycle()
+            }
+        }
+        val tap = PhysicalTap(
+            x, y, event.eventTime, width, height, rotation,
+            targetPackage, targetViewId, targetLabel, targetClass, eligibleTarget
+        )
         pendingPhysicalTaps += tap
         // If WebView never emits TYPE_VIEW_CLICKED, try a conservative fallback
         // after the accessibility-event pairing window. Only clickable,
@@ -268,54 +310,33 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun recordUnmatchedPhysicalTap(tap: PhysicalTap) {
         if (!::store.isInitialized || !store.recordingActive || store.recordingPaused ||
             !store.recordingArmed || !store.isCurrentWifiProfile(this) ||
-            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
+            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS || !tap.eligibleTarget) return
+        if (tap.packageName.isBlank() || tap.packageName == packageName ||
+            tap.packageName == "com.android.settings" || tap.packageName == "com.android.systemui") return
         val root = rootInActiveWindow ?: return
         try {
-            val rootPackage = root.packageName?.toString().orEmpty()
-            if (rootPackage.isBlank() || rootPackage == packageName ||
-                rootPackage == "com.android.settings" || rootPackage == "com.android.systemui") return
-            if (recordingPackage == null) {
-                recordingPackage = rootPackage
-                notifyStatus("Portal screen bound. Recording verified touch targets from $rootPackage.")
-            }
-            if (rootPackage != recordingPackage) return
-            val source = findNodeAtPoint(root, tap.xPx, tap.yPx) ?: return
-            var target = source
-            try {
-                for (depth in 0 until 5) {
-                    if (target.isClickable || target.isEditable) break
-                    val parent = target.parent ?: break
-                    if (target !== source) target.recycle()
-                    target = parent
-                }
-                val className = target.className?.toString().orEmpty()
-                if (target.isEditable || className.contains("EditText", true) ||
-                    className.contains("Password", true)) return
-                if (!target.isClickable && !source.isClickable) return
-                val label = target.text?.toString()?.trim().orEmpty()
-                    .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
-                    .ifBlank { "WebView control" }
-                val viewId = target.viewIdResourceName.orEmpty()
-                val delay = if (lastRecordedClickAt == 0L) 0L
-                    else (tap.eventTimeMs - lastRecordedClickAt).coerceIn(0L, 30_000L)
-                recordedSteps += PortalClickStep(
-                    delay, viewId, label, className,
-                    tap.xPx.toFloat() / tap.widthPx.coerceAtLeast(1),
-                    tap.yPx.toFloat() / tap.heightPx.coerceAtLeast(1),
-                    tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch"
-                )
-                store.saveDraftSteps(recordedSteps)
-                lastRecordedClickAt = tap.eventTimeMs
-                diagnosticTapFallbacks++
-                updateRecorderOverlay()
-                showInteractionRecordedFeedback(label, recordedSteps.size)
-            } finally {
-                if (target !== source) target.recycle()
-                source.recycle()
-            }
+            if (root.packageName?.toString() != tap.packageName) return
         } finally {
             root.recycle()
         }
+        if (recordingPackage == null) {
+            recordingPackage = tap.packageName
+            notifyStatus("Portal screen bound. Recording verified touch targets from ${tap.packageName}.")
+        }
+        if (tap.packageName != recordingPackage) return
+        val delay = if (lastRecordedClickAt == 0L) 0L
+            else (tap.eventTimeMs - lastRecordedClickAt).coerceIn(0L, 30_000L)
+        recordedSteps += PortalClickStep(
+            delay, tap.viewId, tap.label, tap.className,
+            tap.xPx.toFloat() / tap.widthPx.coerceAtLeast(1),
+            tap.yPx.toFloat() / tap.heightPx.coerceAtLeast(1),
+            tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch"
+        )
+        store.saveDraftSteps(recordedSteps)
+        lastRecordedClickAt = tap.eventTimeMs
+        diagnosticTapFallbacks++
+        updateRecorderOverlay()
+        showInteractionRecordedFeedback(tap.label, recordedSteps.size)
     }
 
     private fun takeMatchingPhysicalTap(clickTimeMs: Long): PhysicalTap? {
