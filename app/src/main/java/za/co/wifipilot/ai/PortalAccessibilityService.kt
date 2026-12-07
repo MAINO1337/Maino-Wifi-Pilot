@@ -52,6 +52,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private var recorderBody: LinearLayout? = null
     private var recorderStatus: TextView? = null
     private var recorderCount: TextView? = null
+    private var startButton: Button? = null
     private var pauseButton: Button? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var recordingStartedAt = 0L
@@ -104,7 +105,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 eventPackage == "com.android.systemui" ||
                 eventPackage == packageName
 
-            if (store.recordingArmed && sameWifi && recordingPackage == null &&
+            if (store.recordingArmed && store.recordingActive && sameWifi && recordingPackage == null &&
                 !systemUiPackage && (likelyPortal || captivePortalNetwork) &&
                 eventPackage.isNotBlank()) {
                 recordingPackage = eventPackage
@@ -113,7 +114,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal screen detected. Recording button presses for $eventPackage.")
             }
 
-            if (store.recordingArmed && !store.recordingPaused && sameWifi && recordingPackage != null &&
+            if (store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 eventPackage == recordingPackage) {
                 recordClick(event)
@@ -192,18 +193,48 @@ class PortalAccessibilityService : AccessibilityService() {
         val count=TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); setPadding(dp(4),dp(2),dp(4),dp(8)) }
         val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         val controls=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
-        val pause=Button(this).apply { text=if(store.recordingPaused) "Resume" else "Pause"; isAllCaps=false; setOnClickListener { store.recordingPaused=!store.recordingPaused; updateRecorderOverlay() } }
+        val start=Button(this).apply { text="Start Recording"; isAllCaps=false; setOnClickListener { startRecording() } }
+        val pause=Button(this).apply { text=if(store.recordingPaused) "Resume" else "Pause"; isAllCaps=false; setOnClickListener { if(store.recordingActive) { store.recordingPaused=!store.recordingPaused; updateRecorderOverlay() } } }
         val stop=Button(this).apply { text="Stop & Save"; isAllCaps=false; setOnClickListener { stopRecordingAndSave() } }
-        controls.addView(pause,LinearLayout.LayoutParams(0,dp(44),1f)); controls.addView(stop,LinearLayout.LayoutParams(0,dp(44),1f)); body.addView(count); body.addView(controls); panel.addView(header); panel.addView(status); panel.addView(body)
-        recorderStatus=status; recorderCount=count; recorderBody=body; pauseButton=pause
+        controls.addView(start,LinearLayout.LayoutParams(0,dp(44),1f)); controls.addView(pause,LinearLayout.LayoutParams(0,dp(44),1f)); body.addView(count); body.addView(controls)
+        val stopRow=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        stopRow.addView(stop,LinearLayout.LayoutParams(-1,dp(44)))
+        body.addView(stopRow); panel.addView(header); panel.addView(status); panel.addView(body)
+        startButton=start; recorderStatus=status; recorderCount=count; recorderBody=body; pauseButton=pause
         val params=WindowManager.LayoutParams(dp(300),WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
         try { wm.addView(panel,params); recorderOverlay=panel; overlayParams=params; overlayExpanded=true; handler.removeCallbacks(overlayTicker); handler.post(overlayTicker) } catch(_:Exception) { recorderOverlay=null; notifyStatus("Recorder overlay could not be displayed. Check Accessibility Service status.") }
     }
     private fun dragOverlay(event:MotionEvent):Boolean { val params=overlayParams ?: return false; val wm=windowManager ?: return false; val overlay=recorderOverlay ?: return false; when(event.action) { MotionEvent.ACTION_DOWN -> { dragMoved=false; dragStartX=event.rawX; dragStartY=event.rawY; initialOverlayX=params.x; initialOverlayY=params.y; return true }; MotionEvent.ACTION_MOVE -> { if(kotlin.math.abs(event.rawX-dragStartX)>8f || kotlin.math.abs(event.rawY-dragStartY)>8f) dragMoved=true; params.x=(initialOverlayX-(event.rawX-dragStartX).toInt()).coerceAtLeast(0); params.y=(initialOverlayY+(event.rawY-dragStartY).toInt()).coerceAtLeast(0); try { wm.updateViewLayout(overlay,params) } catch(_:Exception) {}; return true }; MotionEvent.ACTION_UP -> { if(!dragMoved) { overlayExpanded=!overlayExpanded; recorderBody?.visibility=if(overlayExpanded) View.VISIBLE else View.GONE }; return true } }; return false }
     private var dragStartX=0f; private var dragStartY=0f; private var initialOverlayX=0; private var initialOverlayY=0; private var dragMoved=false
-    private fun updateRecorderOverlay() { if(recorderOverlay==null || !::store.isInitialized) return; val ssid=store.profileSsid ?: "Selected Wi-Fi"; val elapsed=((SystemClock.elapsedRealtime()-recordingStartedAt).coerceAtLeast(0L)/1000L); recorderStatus?.text=if(store.recordingPaused) "PAUSED • $ssid" else "RECORDING • $ssid • %02d:%02d".format(elapsed/60L,elapsed%60L); recorderCount?.text="Captured interactions: ${store.loadSteps().size} / ${PortalWorkflowCodec.MAX_STEPS}"; pauseButton?.text=if(store.recordingPaused) "Resume" else "Pause" }
-    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
-    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; pauseButton=null; overlayParams=null }
+    private fun startRecording() {
+        if (!::store.isInitialized || !store.recordingArmed || store.recordingActive) return
+        recordedSteps.clear()
+        store.saveDraftSteps(emptyList())
+        recordingPackage = null
+        lastRecordedClickAt = 0L
+        recordingStartedAt = SystemClock.elapsedRealtime()
+        store.recordingPaused = false
+        store.recordingActive = true
+        updateRecorderOverlay()
+        notifyStatus("Portal recorder started. Complete the portal buttons; credentials are not captured.")
+    }
+    private fun updateRecorderOverlay() {
+        if (recorderOverlay == null || !::store.isInitialized) return
+        val ssid = store.profileSsid ?: "Selected Wi-Fi"
+        val elapsed = ((SystemClock.elapsedRealtime() - recordingStartedAt).coerceAtLeast(0L) / 1000L)
+        recorderStatus?.text = when {
+            !store.recordingActive -> "READY • $ssid • Tap Start Recording"
+            store.recordingPaused -> "PAUSED • $ssid"
+            else -> "RECORDING • $ssid • %02d:%02d".format(elapsed / 60L, elapsed % 60L)
+        }
+        recorderCount?.text = "Captured interactions: ${store.loadSteps().size} / ${PortalWorkflowCodec.MAX_STEPS}"
+        startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
+        pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
+        pauseButton?.text = if (store.recordingPaused) "Resume" else "Pause"
+        pauseButton?.isEnabled = store.recordingActive
+    }
+    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingActive=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
+    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; startButton=null; pauseButton=null; overlayParams=null }
     private fun dp(value:Int):Int=(value*resources.displayMetrics.density).toInt()
     private fun startReplay(steps: List<PortalClickStep>, index: Int) {
         if (index >= steps.size) {
