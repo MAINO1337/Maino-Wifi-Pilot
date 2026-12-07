@@ -57,5 +57,23 @@ class MainActivitySmokeTest {
             }
         }
     }
-}
 
+    @Test fun linkIntelligenceStatusUsesReadableLineBreaks() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val labels = mutableListOf<String>()
+                fun collect(view: View) {
+                    if (view is TextView) labels.add(view.text?.toString().orEmpty())
+                    if (view is ViewGroup) {
+                        for (index in 0 until view.childCount) collect(view.getChildAt(index))
+                    }
+                }
+                collect(activity.findViewById(android.R.id.content))
+                val status = labels.firstOrNull { it.startsWith("LIVE LINK INTELLIGENCE") }
+                    ?: throw AssertionError("Link intelligence status is missing")
+                assertTrue("Status must use actual line breaks", status.contains("\n"))
+                assertFalse("Status must not show escaped newline characters", status.contains("\\n"))
+            }
+        }
+    }
+}
