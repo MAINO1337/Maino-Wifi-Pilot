@@ -3,15 +3,15 @@
 Native Android Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX2 (Android 14).
 
 **Application ID:** `za.co.wifipilot.ai`  
-**Version:** 0.2.0-alpha  
+**Version:** 0.3.0-alpha  
 **Build status:** CI build and emulator smoke tests are required before an APK is published.
 
 ## Smart Link Guard
 
 - Tracks Wi-Fi networks independently so that a delayed `onLost` callback for an old network cannot incorrectly mark a newer Wi-Fi connection as disconnected.
-- A validated Wi-Fi connection immediately applies the mobile-data OFF policy.
+- When Smart Mobile Data is enabled, validated Wi-Fi immediately applies the mobile-data OFF policy.
 - A 15-second grace interval suppresses mobile-data toggling during brief Wi-Fi loss or validation interruptions.
-- If validated Wi-Fi does not return before the grace interval expires, the mobile-data ON policy is applied.
+- When Smart Mobile Data is enabled and validated Wi-Fi does not return before the grace interval expires, the mobile-data ON policy is applied.
 - A recovery during the grace interval cancels the pending fallback.
 - The grace interval is a software debounce only. It does not fake RF signal, preserve association to an unreachable access point, or force Android to reconnect.
 
@@ -28,7 +28,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - When enabled, Shizuku is bound only for the automatic policy. The policy turns mobile data off on validated Wi-Fi and requests it on after 15 seconds without validated Wi-Fi.
 - Separately observes Wi-Fi and the active default route.
 - Classifies Wi-Fi as disconnected, connected without validated internet, captive portal, or internet-validated.
-- Uses Shizuku UserService only after the user separately starts Shizuku and grants permission.
+- Uses Shizuku UserService only while Smart Mobile Data is enabled and after the user separately starts Shizuku and grants permission.
 - The app reports whether the system setting read-back matched; actual per-SIM mobile-data state still requires physical-device verification.
 
 ## Current implementation
