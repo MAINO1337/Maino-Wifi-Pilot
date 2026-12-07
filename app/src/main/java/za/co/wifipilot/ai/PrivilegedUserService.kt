@@ -15,10 +15,13 @@ class PrivilegedUserService : IUserService.Stub() {
         return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile"
     }
 
-    override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String {
+    override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String =
+        setMobileDataEnabled(!wifiInternetValidated)
+
+    override fun setMobileDataEnabled(enabled: Boolean): String {
         val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
         if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid (expected ADB shell 2000 or root 0)"
-        val shouldEnable = !wifiInternetValidated
+        val shouldEnable = enabled
         val action = if (shouldEnable) "enable" else "disable"
         val expected = if (shouldEnable) "1" else "0"
         // Keep the legacy global toggle and the telephony service state in sync.
