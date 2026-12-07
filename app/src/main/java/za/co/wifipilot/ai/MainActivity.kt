@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var replayIndicator: TextView
     private lateinit var batteryIndicator: TextView
     private lateinit var shizukuIndicator: TextView
+    private var monitorToggleButton: Button? = null
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -133,21 +134,14 @@ class MainActivity : Activity() {
         val start = Button(this).apply {
             text = "Start Smart Stay Alive"
             setOnClickListener {
-                if (Build.VERSION.SDK_INT >= 33 &&
+                if (isMonitorRunning()) stopMonitor()
+                else if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
                 } else startMonitor()
             }
         }
-        val stop = Button(this).apply {
-            text = "Emergency stop"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, NetworkWatchService::class.java))
-                status.text = "● Monitoring stopped\nThe background observer has been stopped."
-                refreshCompatibility()
-                refreshFeatureIndicators()
-            }
-        }
+        monitorToggleButton = start
         val battery = Button(this).apply {
             text = "Enable background survival"
             setOnClickListener {
@@ -157,14 +151,6 @@ class MainActivity : Activity() {
                     Android14Workarounds.requestBatteryExemption(this@MainActivity)
                 }
             }
-        }
-        val background = Button(this).apply {
-            text = "HONOR / Android background settings"
-            setOnClickListener { Android14Workarounds.openAppDetails(this@MainActivity) }
-        }
-        val internet = Button(this).apply {
-            text = "Open Android Internet controls"
-            setOnClickListener { Android14Workarounds.openInternetPanel(this@MainActivity) }
         }
         val runPolicy = Button(this).apply {
             text = "Apply mobile-data policy now (ADB)"
@@ -206,17 +192,27 @@ class MainActivity : Activity() {
         root.addView(replayIndicator)
         root.addView(batteryIndicator)
         root.addView(shizukuIndicator)
+        fun section(label: String) = TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(0xFF526777.toInt())
+            setPadding(0, 18, 0, 7)
+        }
         root.addView(compatibility)
         root.addView(systemAccess)
+        root.addView(section("1  •  CONNECTIVITY"))
         root.addView(start)
-        root.addView(stop)
+        root.addView(section("2  •  BACKGROUND RELIABILITY"))
         root.addView(battery)
-        root.addView(background)
-        root.addView(internet)
+        root.addView(section("3  •  ADVANCED ACCESS & MOBILE DATA"))
         root.addView(advanced)
         root.addView(runPolicy)
+        root.addView(section("4  •  CAPTIVE PORTAL AUTOMATION"))
         root.addView(portal)
         root.addView(recordPortal)
+        root.addView(autoPortal)
+        root.addView(stopPortalRecording)
+        root.addView(clearPortal)
         setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
@@ -313,10 +309,8 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Recorder ready")
             .setMessage("The floating recorder is ready for this Wi-Fi network. Switch to the captive-portal sign-in page, then tap Start Recording on the floating panel. Maino records button labels, view IDs and delays only; typed text and passwords are excluded. Tap Stop & Save when finished.")
-            .setPositiveButton("Open Internet controls") { _, _ ->
-                Android14Workarounds.openInternetPanel(this)
-            }
-            .setNegativeButton("Later", null)
+            .setPositiveButton("Got it", null)
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -359,6 +353,7 @@ class MainActivity : Activity() {
             manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
         } catch (_: Exception) { status.text.toString().contains("Smart Stay Alive active") }
         setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
+        monitorToggleButton?.text = if (monitorRunning) "Stop Smart Stay Alive" else "Start Smart Stay Alive"
         val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
         val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
         val accessibilityOn = enabled?.split(":")?.any { it.equals(serviceName, true) } == true
@@ -502,6 +497,19 @@ class MainActivity : Activity() {
             try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Throwable) { }
         }
         super.onDestroy()
+    }
+
+    private fun isMonitorRunning(): Boolean = try {
+        val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
+    } catch (_: Exception) {
+        status.text.toString().contains("Smart Stay Alive active")
+    }
+
+    private fun stopMonitor() {
+        stopService(Intent(this, NetworkWatchService::class.java))
+        status.text = "● Smart Stay Alive stopped\nMonitoring is off. Other configured features remain available."
+        refreshFeatureIndicators()
     }
 
     private fun startMonitor() {
