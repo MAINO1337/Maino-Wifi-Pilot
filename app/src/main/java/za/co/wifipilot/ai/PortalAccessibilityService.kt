@@ -147,17 +147,28 @@ class PortalAccessibilityService : AccessibilityService() {
 
     private fun recordClick(event: AccessibilityEvent) {
         if (recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
-        val node = event.source ?: return
+        val source = event.source ?: return
+        var target = source
         try {
-            val className = node.className?.toString().orEmpty()
+            // WebViews and native layouts often expose the label on a child
+            // while the clickable action belongs to its parent button.
+            repeat(5) {
+                if (target.isClickable || target.isEditable) return@repeat
+                val parent = target.parent ?: return@repeat
+                if (target !== source) target.recycle()
+                target = parent
+            }
+            val className = target.className?.toString().orEmpty()
             // Never record editable controls: no typed values or credentials.
             if (className.contains("EditText", ignoreCase = true) ||
-                node.isEditable || className.contains("Password", ignoreCase = true)) return
+                target.isEditable || className.contains("Password", ignoreCase = true)) return
 
-            val text = node.text?.toString()?.trim().orEmpty()
-            val description = node.contentDescription?.toString()?.trim().orEmpty()
-            val label = text.ifBlank { description }
-            val viewId = node.viewIdResourceName.orEmpty()
+            val targetText = target.text?.toString()?.trim().orEmpty()
+            val sourceText = source.text?.toString()?.trim().orEmpty()
+            val targetDescription = target.contentDescription?.toString()?.trim().orEmpty()
+            val sourceDescription = source.contentDescription?.toString()?.trim().orEmpty()
+            val label = targetText.ifBlank { targetDescription }.ifBlank { sourceText }.ifBlank { sourceDescription }
+            val viewId = target.viewIdResourceName.orEmpty().ifBlank { source.viewIdResourceName.orEmpty() }
             if (label.isBlank() && viewId.isBlank()) return
 
             val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
@@ -167,7 +178,8 @@ class PortalAccessibilityService : AccessibilityService() {
             lastRecordedClickAt = now
             updateRecorderOverlay()
         } finally {
-            node.recycle()
+            if (target !== source) target.recycle()
+            source.recycle()
         }
     }
 
