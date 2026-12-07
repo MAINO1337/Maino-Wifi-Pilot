@@ -20,13 +20,18 @@ class PrivilegedUserService : IUserService.Stub() {
         if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid (expected ADB shell 2000 or root 0)"
         val shouldEnable = !wifiInternetValidated
         val action = if (shouldEnable) "enable" else "disable"
+        val expected = if (shouldEnable) "1" else "0"
+        // Keep the legacy global toggle and the telephony service state in sync.
+        // Some OEM builds update the subscription state through svc but leave
+        // the global compatibility setting stale (or vice versa).
+        val settingWrite = runCommand("/system/bin/settings", "put", "global", "mobile_data", expected)
         val command = runCommand("/system/bin/svc", "data", action)
         val setting = runCommand("/system/bin/settings", "get", "global", "mobile_data")
-        val expected = if (shouldEnable) "1" else "0"
         val verified = setting.trim() == expected
         return buildString {
             append("uid=").append(uid)
             append("; requested_mobile_data=").append(if (shouldEnable) "ON" else "OFF")
+            append("; settings_write=").append(settingWrite.ifBlank { "(no output)" })
             append("; svc_data_output=").append(command.ifBlank { "(no output)" })
             append("; mobile_data_setting=").append(setting.ifBlank { "(empty)" })
             append("; setting_readback=").append(if (verified) "MATCH" else "NOT_CONFIRMED")
