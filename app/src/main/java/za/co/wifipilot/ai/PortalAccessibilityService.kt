@@ -152,9 +152,9 @@ class PortalAccessibilityService : AccessibilityService() {
         try {
             // WebViews and native layouts often expose the label on a child
             // while the clickable action belongs to its parent button.
-            repeat(5) {
-                if (target.isClickable || target.isEditable) return@repeat
-                val parent = target.parent ?: return@repeat
+            for (depth in 0 until 5) {
+                if (target.isClickable || target.isEditable) break
+                val parent = target.parent ?: break
                 if (target !== source) target.recycle()
                 target = parent
             }
