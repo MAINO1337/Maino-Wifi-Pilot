@@ -120,6 +120,21 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal screen detected. Recording button presses for $eventPackage.")
             }
 
+            // Some captive-portal WebViews expose little/no readable page text and
+            // Android may not retain NET_CAPABILITY_CAPTIVE_PORTAL after the portal
+            // activity is opened. Because recording is explicitly user-armed, bind
+            // to the first safe click in the foreground app as a fallback.
+            if (store.recordingArmed && store.recordingActive && !store.recordingPaused &&
+                sameWifi && recordingPackage == null && !systemUiPackage &&
+                eventPackage.isNotBlank() &&
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                isSafeToBindRecordingPackage(event)) {
+                recordingPackage = eventPackage
+                recordedSteps.clear()
+                lastRecordedClickAt = 0L
+                notifyStatus("Portal interaction detected. Capturing clicks from $eventPackage.")
+            }
+
             if (store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 eventPackage == recordingPackage) {
@@ -149,6 +164,25 @@ class PortalAccessibilityService : AccessibilityService() {
             }
         } finally {
             root?.recycle()
+        }
+    }
+
+    private fun isSafeToBindRecordingPackage(event: AccessibilityEvent): Boolean {
+        val source = event.source ?: return false
+        var target = source
+        try {
+            for (depth in 0 until 5) {
+                val className = target.className?.toString().orEmpty()
+                if (target.isEditable || className.contains("EditText", true) ||
+                    className.contains("Password", true)) return false
+                val parent = target.parent ?: break
+                if (target !== source) target.recycle()
+                target = parent
+            }
+            return true
+        } finally {
+            if (target !== source) target.recycle()
+            source.recycle()
         }
     }
 
