@@ -82,14 +82,19 @@ internal object AdaptiveRecoveryEngine {
                     "Wi-Fi is disconnected; check that Wi-Fi is enabled and the intended network is in range.",
                     streak, 0L)
             SmartConnectivityPolicy.WifiState.NO_INTERNET -> {
-                if (input.rssiDbm in -127..-80) {
-                    Assessment(Action.IMPROVE_ACCESS_POINT_PROXIMITY, Severity.WARNING,
-                        "Wi-Fi signal is weak; move closer to the access point before changing network settings.",
-                        streak, 0L)
-                } else {
-                    Assessment(Action.CHECK_ROUTER_OR_UPSTREAM, Severity.NOTICE,
-                        "Wi-Fi is associated but internet is not validated; check the router or upstream connection.",
-                        streak, 0L)
+                when {
+                    input.rssiDbm == -127 || input.rssiDbm !in -126..-1 ->
+                        Assessment(Action.WAIT_FOR_VALIDATION, Severity.NOTICE,
+                            "Signal telemetry is unavailable; wait for a fresh reading before diagnosing signal strength.",
+                            streak, 0L)
+                    input.rssiDbm <= -80 ->
+                        Assessment(Action.IMPROVE_ACCESS_POINT_PROXIMITY, Severity.WARNING,
+                            "Wi-Fi signal is weak; move closer to the access point before changing network settings.",
+                            streak, 0L)
+                    else ->
+                        Assessment(Action.CHECK_ROUTER_OR_UPSTREAM, Severity.NOTICE,
+                            "Wi-Fi is associated but internet is not validated; check the router or upstream connection.",
+                            streak, 0L)
                 }
             }
         }
