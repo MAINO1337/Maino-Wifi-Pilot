@@ -51,6 +51,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private val pendingPhysicalTaps = mutableListOf<PhysicalTap>()
     private var diagnosticPhysicalTaps = 0
     private var diagnosticPairedTaps = 0
+    private var diagnosticTapFallbacks = 0
     private var diagnosticLastTap = "none"
     private var replaying = false
     private var replayedThisSession = false
@@ -248,13 +249,73 @@ class PortalAccessibilityService : AccessibilityService() {
         val y = event.rawY.toInt()
         if (width <= 0 || height <= 0 || x !in 0 until width || y !in 0 until height) return
         val rotation = try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
-        pendingPhysicalTaps += PhysicalTap(x, y, event.eventTime, width, height, rotation)
+        val tap = PhysicalTap(x, y, event.eventTime, width, height, rotation)
+        pendingPhysicalTaps += tap
+        // If WebView never emits TYPE_VIEW_CLICKED, try a conservative fallback
+        // after the accessibility-event pairing window. Only clickable,
+        // non-editable accessibility nodes are eligible.
+        handler.postDelayed({
+            if (pendingPhysicalTaps.remove(tap)) recordUnmatchedPhysicalTap(tap)
+        }, 1_900L)
         val cutoff = event.eventTime - 5_000L
         pendingPhysicalTaps.removeAll { it.eventTimeMs < cutoff }
         while (pendingPhysicalTaps.size > 8) pendingPhysicalTaps.removeAt(0)
         diagnosticPhysicalTaps++
         diagnosticLastTap = "$x,$y"
         updateRecorderOverlay()
+    }
+
+    private fun recordUnmatchedPhysicalTap(tap: PhysicalTap) {
+        if (!::store.isInitialized || !store.recordingActive || store.recordingPaused ||
+            !store.recordingArmed || !store.isCurrentWifiProfile(this) ||
+            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
+        val root = rootInActiveWindow ?: return
+        try {
+            val rootPackage = root.packageName?.toString().orEmpty()
+            if (rootPackage.isBlank() || rootPackage == packageName ||
+                rootPackage == "com.android.settings" || rootPackage == "com.android.systemui") return
+            if (recordingPackage == null) {
+                recordingPackage = rootPackage
+                notifyStatus("Portal screen bound. Recording verified touch targets from $rootPackage.")
+            }
+            if (rootPackage != recordingPackage) return
+            val source = findNodeAtPoint(root, tap.xPx, tap.yPx) ?: return
+            var target = source
+            try {
+                for (depth in 0 until 5) {
+                    if (target.isClickable || target.isEditable) break
+                    val parent = target.parent ?: break
+                    if (target !== source) target.recycle()
+                    target = parent
+                }
+                val className = target.className?.toString().orEmpty()
+                if (target.isEditable || className.contains("EditText", true) ||
+                    className.contains("Password", true)) return
+                if (!target.isClickable && !source.isClickable) return
+                val label = target.text?.toString()?.trim().orEmpty()
+                    .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
+                    .ifBlank { "WebView control" }
+                val viewId = target.viewIdResourceName.orEmpty()
+                val delay = if (lastRecordedClickAt == 0L) 0L
+                    else (tap.eventTimeMs - lastRecordedClickAt).coerceIn(0L, 30_000L)
+                recordedSteps += PortalClickStep(
+                    delay, viewId, label, className,
+                    tap.xPx.toFloat() / tap.widthPx.coerceAtLeast(1),
+                    tap.yPx.toFloat() / tap.heightPx.coerceAtLeast(1),
+                    tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch"
+                )
+                store.saveDraftSteps(recordedSteps)
+                lastRecordedClickAt = tap.eventTimeMs
+                diagnosticTapFallbacks++
+                updateRecorderOverlay()
+                showInteractionRecordedFeedback(label, recordedSteps.size)
+            } finally {
+                if (target !== source) target.recycle()
+                source.recycle()
+            }
+        } finally {
+            root.recycle()
+        }
     }
 
     private fun takeMatchingPhysicalTap(clickTimeMs: Long): PhysicalTap? {
@@ -417,7 +478,7 @@ class PortalAccessibilityService : AccessibilityService() {
         recordedSteps.clear()
         store.saveDraftSteps(emptyList())
         diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
-        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticLastTap = "none"
+        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"
         pendingPhysicalTaps.clear()
         diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
         recordingPackage = null
@@ -439,7 +500,7 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
         recorderDiagnostics?.text = if (store.recordingActive) {
-            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
+            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • fallback $diagnosticTapFallbacks • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
         } else "Diagnostics start when you tap Start Recording."
         startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
         pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
