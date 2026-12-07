@@ -60,7 +60,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private var overlayExpanded = true
     private var receiverRegistered = false
     private val hideInteractionFeedback = Runnable {
-        interactionFeedback?.animate()?.alpha(0f)?.translationY(-dp(8))?.setDuration(180L)?.withEndAction {
+        interactionFeedback?.animate()?.alpha(0f)?.translationY(-dp(8).toFloat())?.setDuration(180L)?.withEndAction {
             interactionFeedback?.visibility = View.GONE
         }?.start()
     }
