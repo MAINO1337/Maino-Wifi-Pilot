@@ -309,7 +309,7 @@ class NetworkWatchService : Service() {
             try {
                 // Network callbacks can change state while a command is queued.
                 // Drop stale work before it reaches the Shizuku bridge.
-                val stillValid = MobileDataPolicyGate.shouldExecute(
+                val stillValid = isSmartMobileDataEnabled() && MobileDataPolicyGate.shouldExecute(
                     requestedWifiValidated = wifiValidated,
                     currentWifiState = wifiState,
                     fallbackDue = linkGuard.mobileDataFallbackDue
