@@ -257,6 +257,15 @@ class PortalAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isWifiCaptivePortal(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.allNetworks.any { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        }
+    }
+
     private fun collectText(node: AccessibilityNodeInfo): String {
         val output = StringBuilder()
         node.text?.let { output.append(it).append(' ') }
