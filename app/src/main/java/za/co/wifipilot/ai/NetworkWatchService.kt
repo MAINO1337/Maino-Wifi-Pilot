@@ -52,6 +52,14 @@ class NetworkWatchService : Service() {
         retryWifiValidated?.let { applyMobileDataPolicy(it) }
     }
 
+    // Recover the privileged bridge after a delayed Shizuku start or daemon restart.
+    private val shizukuRetryRunnable = object : Runnable {
+        override fun run() {
+            if (privilegedService == null) bindPrivilegedService()
+            mainHandler.postDelayed(this, SHIZUKU_RETRY_MS)
+        }
+    }
+
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
     ).daemon(false).processNameSuffix("networkguard").debuggable(true).version(1)
@@ -148,6 +156,8 @@ class NetworkWatchService : Service() {
             bindPrivilegedService()
         } catch (_: Throwable) { }
         scheduleMobileDataPolicy()
+        mainHandler.removeCallbacks(shizukuRetryRunnable)
+        mainHandler.postDelayed(shizukuRetryRunnable, SHIZUKU_RETRY_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -368,6 +378,7 @@ class NetworkWatchService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
         mainHandler.removeCallbacks(policyRetryRunnable)
+        mainHandler.removeCallbacks(shizukuRetryRunnable)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("monitor_running", false)
             .apply()
@@ -396,6 +407,7 @@ class NetworkWatchService : Service() {
         private const val GRACE_PERIOD_MS = 15_000L\n        private const val SHIZUKU_RETRY_MS = 15_000L
         private const val POLICY_RETRY_MS = 3_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
-        const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"\n        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
+        const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
+        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"\n        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
     }
 }
