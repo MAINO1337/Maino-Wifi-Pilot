@@ -168,13 +168,7 @@ class NetworkWatchService : Service() {
             frequency in 5925..7125 -> "6 GHz"
             else -> "unknown band"
         }
-        val quality = when {
-            level < 0 -> "UNKNOWN"
-            level <= 1 -> "WEAK"
-            level == 2 -> "FAIR"
-            level == 3 -> "GOOD"
-            else -> "EXCELLENT"
-        }
+        val quality = WifiSignalPolicy.classify(rssi)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putInt("wifi_rssi_dbm", rssi)
             .putInt("wifi_signal_level", level)
@@ -413,8 +407,12 @@ class NetworkWatchService : Service() {
         val defaultCaps = defaultNetwork?.let { connectivity.getNetworkCapabilities(it) }
         val cellularIsDefault = defaultCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val route = if (cellularIsDefault) " • Android is routing through mobile data" else ""
-        val grace = if (wifiState != SmartConnectivityPolicy.WifiState.INTERNET_OK &&
-            !linkGuard.mobileDataFallbackDue) " • ${((linkGuard.remainingMs(SystemClock.elapsedRealtime()) + 999) / 1000)}s link grace" else ""
+        val graceRemaining = if (wifiState != SmartConnectivityPolicy.WifiState.INTERNET_OK &&
+            !linkGuard.mobileDataFallbackDue) linkGuard.remainingMs(SystemClock.elapsedRealtime()) else 0L
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("link_grace_remaining_ms", graceRemaining)
+            .apply()
+        val grace = if (graceRemaining > 0L) " • ${((graceRemaining + 999) / 1000)}s link grace" else ""
         val systemControl = if (privilegedService != null) " • Shizuku policy active" else " • waiting for Shizuku authorisation"
         val shizukuStatus = when {
             privilegedService != null -> " • ADB automation connected"
