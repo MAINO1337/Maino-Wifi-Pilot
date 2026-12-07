@@ -600,12 +600,21 @@ class MainActivity : Activity() {
     }
 
     private fun stopMonitor() {
+        getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+            .putBoolean("monitor_enabled", false)
+            .putBoolean("monitor_restore_pending", false)
+            .apply()
         stopService(Intent(this, NetworkWatchService::class.java))
         status.text = "● Smart Stay Alive stopped\nMonitoring is off. Other configured features remain available."
         refreshFeatureIndicators()
     }
 
     private fun startMonitor() {
+        getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+            .putBoolean("monitor_enabled", true)
+            .putBoolean("monitor_restore_pending", false)
+            .remove("monitor_restore_error")
+            .apply()
         val intent = Intent(this, NetworkWatchService::class.java)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         status.text = "● Smart Stay Alive active\nMonitoring Wi-Fi and validated internet separately."
