@@ -447,10 +447,10 @@ class MainActivity : Activity() {
             append("Wi-Fi state: ").append(wifiState).append("\n")
             append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\n")
             append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\n")
-            append("24h link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
+            append("Rolling link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
                 .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\n")
             append("History: ").append(healthSamples).append("/288 samples • weak signal ")
-                .append(weakPercent).append("% • no internet ").append(unvalidatedPercent).append("%\n")
+                .append(weakPercent).append("% • not validated ").append(unvalidatedPercent).append("%\n")
             append("Last transition: ").append(transition)
             if (graceRemaining >= 0L) append("\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
         }
