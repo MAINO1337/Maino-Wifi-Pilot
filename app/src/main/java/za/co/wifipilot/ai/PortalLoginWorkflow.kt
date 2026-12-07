@@ -8,7 +8,9 @@ internal data class PortalClickStep(
     val delayMs: Long,
     val viewId: String,
     val text: String,
-    val className: String
+    val className: String,
+    val xNorm: Float = -1f,
+    val yNorm: Float = -1f
 )
 
 internal object PortalWorkflowCodec {
@@ -20,7 +22,9 @@ internal object PortalWorkflowCodec {
             step.delayMs.coerceIn(0L, 30_000L).toString(),
             encodeField(step.viewId),
             encodeField(step.text),
-            encodeField(step.className)
+            encodeField(step.className),
+            step.xNorm.toString(),
+            step.yNorm.toString()
         ).joinToString("|")
     }
 
@@ -29,7 +33,7 @@ internal object PortalWorkflowCodec {
         .take(MAX_STEPS)
         .mapNotNull { line ->
             val fields = line.split("|")
-            if (fields.size != 4) return@mapNotNull null
+            if (fields.size !in 4..6) return@mapNotNull null
             val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
             if (delay < 0L) return@mapNotNull null
             try {
@@ -37,7 +41,9 @@ internal object PortalWorkflowCodec {
                     delayMs = delay.coerceAtMost(30_000L),
                     viewId = decodeField(fields[1]),
                     text = decodeField(fields[2]),
-                    className = decodeField(fields[3])
+                    className = decodeField(fields[3]),
+                    xNorm = fields.getOrNull(4)?.toFloatOrNull() ?: -1f,
+                    yNorm = fields.getOrNull(5)?.toFloatOrNull() ?: -1f
                 )
             } catch (_: IllegalArgumentException) {
                 null
