@@ -245,19 +245,64 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     private fun clickRecordedTarget(root: AccessibilityNodeInfo, step: PortalClickStep): Boolean {
-        val matches = mutableListOf<AccessibilityNodeInfo>()
-        if (step.viewId.isNotBlank()) {
-            try { matches.addAll(root.findAccessibilityNodeInfosByViewId(step.viewId)) } catch (_: Throwable) { }
+        fun findTargets(): MutableList<AccessibilityNodeInfo> {
+            val matches = mutableListOf<AccessibilityNodeInfo>()
+            if (step.viewId.isNotBlank()) {
+                try { matches.addAll(root.findAccessibilityNodeInfosByViewId(step.viewId)) } catch (_: Throwable) { }
+            }
+            if (matches.isEmpty() && step.text.isNotBlank()) {
+                try { matches.addAll(root.findAccessibilityNodeInfosByText(step.text)) } catch (_: Throwable) { }
+            }
+            val targets = mutableListOf<AccessibilityNodeInfo>()
+            matches.forEach { match ->
+                var candidate = AccessibilityNodeInfo.obtain(match)
+                for (depth in 0 until 5) {
+                    if (candidate.isClickable && candidate.isEnabled) break
+                    val parent = candidate.parent ?: break
+                    candidate.recycle()
+                    candidate = parent
+                }
+                if (candidate.isClickable && candidate.isEnabled) targets.add(candidate)
+                else candidate.recycle()
+            }
+            matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+            return targets
         }
-        if (matches.isEmpty() && step.text.isNotBlank()) {
-            try { matches.addAll(root.findAccessibilityNodeInfosByText(step.text)) } catch (_: Throwable) { }
+
+        var targets = findTargets()
+        // A view-ID can resolve to a non-actionable label. If so, try the
+        // recorded label and climb to its clickable parent before giving up.
+        if (targets.isEmpty() && step.viewId.isNotBlank() && step.text.isNotBlank()) {
+            targets = findTargetsForText(root, step.text)
         }
-        val clickable = matches.filter { it.isClickable && it.isEnabled }
-        val success = if (clickable.size == 1) {
-            clickable.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val uniqueTargets = targets.distinctBy { node ->
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            "${node.viewIdResourceName.orEmpty()}|${bounds.flattenToString()}"
+        }
+        val success = if (uniqueTargets.size == 1) {
+            uniqueTargets.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } else false
-        matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+        targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
         return success
+    }
+
+    private fun findTargetsForText(root: AccessibilityNodeInfo, text: String): MutableList<AccessibilityNodeInfo> {
+        val matches = try { root.findAccessibilityNodeInfosByText(text) } catch (_: Throwable) { emptyList() }
+        val targets = mutableListOf<AccessibilityNodeInfo>()
+        matches.forEach { match ->
+            var candidate = AccessibilityNodeInfo.obtain(match)
+            for (depth in 0 until 5) {
+                if (candidate.isClickable && candidate.isEnabled) break
+                val parent = candidate.parent ?: break
+                candidate.recycle()
+                candidate = parent
+            }
+            if (candidate.isClickable && candidate.isEnabled) targets.add(candidate)
+            else candidate.recycle()
+        }
+        matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+        return targets
     }
 
     private fun isWifiValidated(): Boolean {
