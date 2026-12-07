@@ -88,7 +88,7 @@ class MainActivity : Activity() {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
                 Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
-                if (pendingPolicyRun) bindPrivilegedService()
+                if (pendingPolicyRun || pendingManualMobileData != null) bindPrivilegedService()
                 refreshBackgroundPrivilegedAccess()
             } else {
                 Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
@@ -595,7 +595,8 @@ class MainActivity : Activity() {
             return
         }
         if (privilegedService != null) {
-            executeMobileDataPolicy()
+            if (pendingManualMobileData != null) executeManualMobileData(pendingManualMobileData!!)
+            else executeMobileDataPolicy()
             return
         }
         if (!userServiceBinding) {
