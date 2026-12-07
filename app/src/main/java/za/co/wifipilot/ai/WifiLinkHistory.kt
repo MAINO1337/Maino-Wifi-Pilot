@@ -6,6 +6,7 @@ package za.co.wifipilot.ai
  */
 internal object WifiLinkHistory {
     const val MAX_SAMPLES = 288 // 24 hours at the five-minute sampling interval.
+    const val MAX_AGE_MS = 24L * 60L * 60L * 1_000L
 
     enum class Trend { IMPROVING, STABLE, DEGRADING, INSUFFICIENT_DATA }
 
@@ -42,10 +43,21 @@ internal object WifiLinkHistory {
             "${it.timestampMs},${it.rssiDbm},${it.state.name}"
         }
 
-    fun append(samples: List<Sample>, sample: Sample): List<Sample> =
-        (samples.filterNot { it.timestampMs == sample.timestampMs } + sample)
+    /**
+     * Retains a true rolling 24-hour window as well as the hard sample cap.
+     * The newest observed timestamp is the anchor so a small wall-clock
+     * rollback cannot accidentally purge otherwise recent history.
+     */
+    fun append(samples: List<Sample>, sample: Sample): List<Sample> {
+        val combined = samples.filterNot { it.timestampMs == sample.timestampMs } + sample
+        val newestObserved = combined.maxOfOrNull { it.timestampMs } ?: sample.timestampMs
+        val cutoff = (newestObserved - MAX_AGE_MS).coerceAtLeast(0L)
+        return combined.asSequence()
+            .filter { it.timestampMs >= cutoff }
             .sortedBy { it.timestampMs }
             .takeLast(MAX_SAMPLES)
+            .toList()
+    }
 
     fun analyse(samples: List<Sample>): Summary? {
         if (samples.isEmpty()) return null
