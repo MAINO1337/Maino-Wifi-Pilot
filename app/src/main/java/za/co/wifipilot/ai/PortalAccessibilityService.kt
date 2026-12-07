@@ -20,6 +20,8 @@ import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.graphics.Path
+import android.accessibilityservice.GestureDescription
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -210,11 +212,23 @@ class PortalAccessibilityService : AccessibilityService() {
             val sourceDescription = source.contentDescription?.toString()?.trim().orEmpty()
             val label = targetText.ifBlank { targetDescription }.ifBlank { sourceText }.ifBlank { sourceDescription }
             val viewId = target.viewIdResourceName.orEmpty().ifBlank { source.viewIdResourceName.orEmpty() }
-            if (label.isBlank() && viewId.isBlank()) return
+            val bounds = android.graphics.Rect()
+            target.getBoundsInScreen(bounds)
+            val clickable = target.isClickable || source.isClickable || target === source
+            // Chromium/WebView may expose an actionable node without a useful
+            // label or Android resource ID. Preserve its normalized tap point.
+            if (label.isBlank() && viewId.isBlank() && !clickable) return
+            if (bounds.isEmpty || bounds.centerX() !in 0 until resources.displayMetrics.widthPixels ||
+                bounds.centerY() !in 0 until resources.displayMetrics.heightPixels) return
 
             val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
             val delay = if (lastRecordedClickAt == 0L) 0L else (now - lastRecordedClickAt).coerceIn(0L, 30_000L)
-            recordedSteps += PortalClickStep(delay, viewId, label, className)
+            val safeLabel = label.ifBlank { "WebView control" }
+            recordedSteps += PortalClickStep(
+                delay, viewId, safeLabel, className,
+                bounds.centerX().toFloat() / resources.displayMetrics.widthPixels,
+                bounds.centerY().toFloat() / resources.displayMetrics.heightPixels
+            )
             store.saveDraftSteps(recordedSteps)
             lastRecordedClickAt = now
             updateRecorderOverlay()
@@ -378,7 +392,18 @@ class PortalAccessibilityService : AccessibilityService() {
             uniqueTargets.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } else false
         targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
-        return success
+        if (success) return true
+
+        // Fallback for WebView nodes with no stable accessible selector:
+        // replay the recorded tap point, scaled to the current display.
+        if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) return false
+        val x = step.xNorm * resources.displayMetrics.widthPixels
+        val y = step.yNorm * resources.displayMetrics.heightPixels
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
+            .build()
+        return dispatchGesture(gesture, null, null)
     }
 
     private fun findTargetsForText(root: AccessibilityNodeInfo, text: String): MutableList<AccessibilityNodeInfo> {
