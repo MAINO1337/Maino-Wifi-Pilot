@@ -447,6 +447,11 @@ class MainActivity : Activity() {
         val healthSamples = prefs.getInt("wifi_health_sample_count", 0)
         val weakPercent = prefs.getInt("wifi_health_weak_percent", 0)
         val unvalidatedPercent = prefs.getInt("wifi_health_unvalidated_percent", 0)
+        val recoveryAction = prefs.getString("recovery_action", "OBSERVE") ?: "OBSERVE"
+        val recoverySeverity = prefs.getString("recovery_severity", "INFO") ?: "INFO"
+        val recoveryReason = prefs.getString("recovery_reason", "Waiting for network telemetry") ?: "Waiting for network telemetry"
+        val recoveryStreak = prefs.getInt("recovery_failure_streak", 0)
+        val recoveryCooldown = prefs.getLong("recovery_cooldown_remaining_ms", 0L)
         linkIntelligenceIndicator.text = buildString {
             append("LIVE LINK INTELLIGENCE\n")
             append("Wi-Fi state: ").append(wifiState).append("\n")
@@ -457,6 +462,11 @@ class MainActivity : Activity() {
             append("History: ").append(healthSamples).append("/288 samples • weak signal ")
                 .append(weakPercent).append("% • not validated ").append(unvalidatedPercent).append("%\n")
             append("Last transition: ").append(transition)
+            append("\nADAPTIVE RECOVERY: ").append(recoveryAction.replace('_', ' '))
+                .append(" • ").append(recoverySeverity.lowercase())
+                .append(" • failure streak ").append(recoveryStreak)
+            append("\nNext step: ").append(recoveryReason)
+            if (recoveryCooldown > 0L) append("\nRecovery cooldown: ").append((recoveryCooldown + 999L) / 1000L).append(" s")
             if (graceRemaining >= 0L) append("\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
         }
         shizukuIndicator.text = buildString {
