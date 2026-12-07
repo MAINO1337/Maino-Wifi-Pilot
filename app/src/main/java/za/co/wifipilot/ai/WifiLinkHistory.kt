@@ -65,8 +65,8 @@ internal object WifiLinkHistory {
         val scores = ordered.map(::sampleScore)
         val average = scores.average().toInt().coerceIn(0, 100)
         // Unknown RSSI (-127) is not evidence of either a weak or a strong
-        // signal. Exclude it from the weak-signal denominator instead of
-        // allowing unavailable readings to dilute the percentage.
+        // signal. Exclude it from the weak-signal denominator and use a neutral
+        // signal contribution in the composite score.
         val measurableConnected = ordered.filter {
             it.state != SmartConnectivityPolicy.WifiState.DISCONNECTED &&
                 it.rssiDbm in -100..-1
@@ -96,7 +96,9 @@ internal object WifiLinkHistory {
         if (sample.state == SmartConnectivityPolicy.WifiState.DISCONNECTED) return 0
         val signalScore = if (sample.rssiDbm in -100..-1) {
             ((sample.rssiDbm + 90) * 100 / 40).coerceIn(0, 100)
-        } else 0
+        } else {
+            50 // Neutral: missing telemetry must not masquerade as zero signal.
+        }
         val validationScore = if (sample.state == SmartConnectivityPolicy.WifiState.INTERNET_OK) 100 else 0
         return (signalScore * 65 + validationScore * 35) / 100
     }
