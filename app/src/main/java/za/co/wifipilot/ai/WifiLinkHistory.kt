@@ -7,6 +7,8 @@ package za.co.wifipilot.ai
 internal object WifiLinkHistory {
     const val MAX_SAMPLES = 288 // 24 hours at the five-minute sampling interval.
     const val MAX_AGE_MS = 24L * 60L * 60L * 1_000L
+    // Permit small wall-clock rollback, but reject corrupt timestamps far in the future.
+    const val MAX_FUTURE_SKEW_MS = 5L * 60L * 1_000L
 
     enum class Trend { IMPROVING, STABLE, DEGRADING, INSUFFICIENT_DATA }
 
@@ -49,7 +51,13 @@ internal object WifiLinkHistory {
      * rollback cannot accidentally purge otherwise recent history.
      */
     fun append(samples: List<Sample>, sample: Sample): List<Sample> {
-        val combined = samples.filterNot { it.timestampMs == sample.timestampMs } + sample
+        // A damaged preference value or a large device-clock jump must not let
+        // one future-dated sample move the rolling-window anchor forward and
+        // evict every legitimate sample. Small clock rollback remains tolerated.
+        val plausibleSamples = samples.filter {
+            it.timestampMs <= sample.timestampMs + MAX_FUTURE_SKEW_MS
+        }
+        val combined = plausibleSamples.filterNot { it.timestampMs == sample.timestampMs } + sample
         val newestObserved = combined.maxOfOrNull { it.timestampMs } ?: sample.timestampMs
         val cutoff = (newestObserved - MAX_AGE_MS).coerceAtLeast(0L)
         return combined.asSequence()
