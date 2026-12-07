@@ -44,6 +44,14 @@ class PortalAccessibilityService : AccessibilityService() {
     private val recordedSteps = mutableListOf<PortalClickStep>()
     private var recordingPackage: String? = null
     private var lastRecordedClickAt = 0L
+    private data class PhysicalTap(
+        val xPx: Int, val yPx: Int, val eventTimeMs: Long,
+        val widthPx: Int, val heightPx: Int, val rotation: Int
+    )
+    private val pendingPhysicalTaps = mutableListOf<PhysicalTap>()
+    private var diagnosticPhysicalTaps = 0
+    private var diagnosticPairedTaps = 0
+    private var diagnosticLastTap = "none"
     private var replaying = false
     private var replayedThisSession = false
     private var lastReplayAttemptElapsedMs = 0L
@@ -232,12 +240,54 @@ class PortalAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private fun capturePhysicalTap(event: MotionEvent) {
+        if (!::store.isInitialized || !store.recordingActive || store.recordingPaused) return
+        val width = resources.displayMetrics.widthPixels
+        val height = resources.displayMetrics.heightPixels
+        val x = event.rawX.toInt()
+        val y = event.rawY.toInt()
+        if (width <= 0 || height <= 0 || x !in 0 until width || y !in 0 until height) return
+        val rotation = try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
+        pendingPhysicalTaps += PhysicalTap(x, y, event.eventTime, width, height, rotation)
+        val cutoff = event.eventTime - 5_000L
+        pendingPhysicalTaps.removeAll { it.eventTimeMs < cutoff }
+        while (pendingPhysicalTaps.size > 8) pendingPhysicalTaps.removeAt(0)
+        diagnosticPhysicalTaps++
+        diagnosticLastTap = "$x,$y"
+        updateRecorderOverlay()
+    }
+
+    private fun takeMatchingPhysicalTap(clickTimeMs: Long): PhysicalTap? {
+        val index = pendingPhysicalTaps.indices
+            .filter { kotlin.math.abs(clickTimeMs - pendingPhysicalTaps[it].eventTimeMs) <= 1_800L }
+            .minByOrNull { kotlin.math.abs(clickTimeMs - pendingPhysicalTaps[it].eventTimeMs) }
+            ?: return null
+        return pendingPhysicalTaps.removeAt(index)
+    }
+
+    private fun findNodeAtPoint(node: AccessibilityNodeInfo, x: Int, y: Int): AccessibilityNodeInfo? {
+        val bounds = android.graphics.Rect()
+        node.getBoundsInScreen(bounds)
+        if (!bounds.contains(x, y)) return null
+        for (index in node.childCount - 1 downTo 0) {
+            val child = node.getChild(index) ?: continue
+            val found = try { findNodeAtPoint(child, x, y) } finally { child.recycle() }
+            if (found != null) return found
+        }
+        return AccessibilityNodeInfo.obtain(node)
+    }
+
     private fun recordClick(event: AccessibilityEvent, activeRoot: AccessibilityNodeInfo?) {
         if (recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
         // Some WebView providers emit TYPE_VIEW_CLICKED without attaching a
         // source node. Recover a labelled node from the current accessibility
         // tree rather than silently throwing that interaction away.
-        val source = event.source ?: findClickSourceFromEventText(activeRoot, event) ?: return
+        val clickTime = event.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val physicalTap = takeMatchingPhysicalTap(clickTime)
+        val source = event.source
+            ?: findClickSourceFromEventText(activeRoot, event)
+            ?: physicalTap?.let { tap -> activeRoot?.let { findNodeAtPoint(it, tap.xPx, tap.yPx) } }
+            ?: return
         var target = source
         try {
             // WebViews and native layouts often expose the label on a child
@@ -271,10 +321,21 @@ class PortalAccessibilityService : AccessibilityService() {
             val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
             val delay = if (lastRecordedClickAt == 0L) 0L else (now - lastRecordedClickAt).coerceIn(0L, 30_000L)
             val safeLabel = label.ifBlank { "WebView control" }
+            val metrics = resources.displayMetrics
+            val usePhysicalTap = physicalTap != null
+            val xPx = physicalTap?.xPx ?: bounds.centerX()
+            val yPx = physicalTap?.yPx ?: bounds.centerY()
+            val widthPx = physicalTap?.widthPx ?: metrics.widthPixels
+            val heightPx = physicalTap?.heightPx ?: metrics.heightPixels
+            val rotation = physicalTap?.rotation
+                ?: try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
+            if (usePhysicalTap) diagnosticPairedTaps++
             recordedSteps += PortalClickStep(
                 delay, viewId, safeLabel, className,
-                bounds.centerX().toFloat() / resources.displayMetrics.widthPixels,
-                bounds.centerY().toFloat() / resources.displayMetrics.heightPixels
+                xPx.toFloat() / widthPx.coerceAtLeast(1),
+                yPx.toFloat() / heightPx.coerceAtLeast(1),
+                xPx, yPx, widthPx, heightPx, rotation,
+                if (usePhysicalTap) "touch" else "bounds"
             )
             store.saveDraftSteps(recordedSteps)
             lastRecordedClickAt = now
@@ -289,7 +350,18 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun syncRecorderOverlay() { if (!::store.isInitialized) return; if (store.recordingArmed) { if (recorderOverlay == null) showRecorderOverlay(); updateRecorderOverlay() } else removeRecorderOverlay() }
     private fun showRecorderOverlay() {
         val wm=windowManager ?: return; if(recorderOverlay!=null) return; recordingStartedAt=SystemClock.elapsedRealtime()
-        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(Color.rgb(19,37,60)); cornerRadius=dp(16).toFloat(); setStroke(dp(1),Color.rgb(77,137,190)) }; elevation=dp(8).toFloat() }
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(12),dp(10),dp(12),dp(10))
+            background=GradientDrawable().apply { setColor(Color.rgb(19,37,60)); cornerRadius=dp(16).toFloat(); setStroke(dp(1),Color.rgb(77,137,190)) }
+            elevation=dp(8).toFloat()
+            // WATCH_OUTSIDE_TOUCH reports the initial screen coordinate while
+            // allowing the underlying portal window to receive the real tap.
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) capturePhysicalTap(event)
+                false
+            }
+        }
         val header=TextView(this).apply { text="● MAINO • RECORDER • DRAG / TAP TO COLLAPSE"; textSize=13f; setTextColor(Color.WHITE); setPadding(dp(4),dp(4),dp(4),dp(8)); setOnTouchListener { _,e -> dragOverlay(e) } }
         val status=TextView(this).apply { textSize=12f; setTextColor(Color.rgb(210,225,240)); setPadding(dp(4),dp(2),dp(4),dp(4)) }
         val diagnostics=TextView(this).apply { textSize=10f; setTextColor(Color.rgb(170,195,220)); setPadding(dp(4),dp(0),dp(4),dp(6)) }
@@ -311,7 +383,14 @@ class PortalAccessibilityService : AccessibilityService() {
         stopRow.addView(stop,LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(stopRow); panel.addView(header); panel.addView(status); panel.addView(diagnostics); panel.addView(body)
         startButton=start; recorderStatus=status; recorderCount=count; recorderDiagnostics=diagnostics; interactionFeedback=feedback; recorderBody=body; pauseButton=pause
-        val params=WindowManager.LayoutParams(dp(300),WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
+        val params=WindowManager.LayoutParams(
+            dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
         try { wm.addView(panel,params); recorderOverlay=panel; overlayParams=params; overlayExpanded=true; handler.removeCallbacks(overlayTicker); handler.post(overlayTicker) } catch(_:Exception) { recorderOverlay=null; notifyStatus("Recorder overlay could not be displayed. Check Accessibility Service status.") }
     }
     private fun dragOverlay(event:MotionEvent):Boolean { val params=overlayParams ?: return false; val wm=windowManager ?: return false; val overlay=recorderOverlay ?: return false; when(event.action) { MotionEvent.ACTION_DOWN -> { dragMoved=false; dragStartX=event.rawX; dragStartY=event.rawY; initialOverlayX=params.x; initialOverlayY=params.y; return true }; MotionEvent.ACTION_MOVE -> { if(kotlin.math.abs(event.rawX-dragStartX)>8f || kotlin.math.abs(event.rawY-dragStartY)>8f) dragMoved=true; params.x=(initialOverlayX-(event.rawX-dragStartX).toInt()).coerceAtLeast(0); params.y=(initialOverlayY+(event.rawY-dragStartY).toInt()).coerceAtLeast(0); try { wm.updateViewLayout(overlay,params) } catch(_:Exception) {}; return true }; MotionEvent.ACTION_UP -> { if(!dragMoved) { overlayExpanded=!overlayExpanded; recorderBody?.visibility=if(overlayExpanded) View.VISIBLE else View.GONE }; return true } }; return false }
@@ -336,6 +415,8 @@ class PortalAccessibilityService : AccessibilityService() {
         recordedSteps.clear()
         store.saveDraftSteps(emptyList())
         diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
+        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticLastTap = "none"
+        pendingPhysicalTaps.clear()
         diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
         recordingPackage = null
         lastRecordedClickAt = 0L
@@ -356,7 +437,7 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
         recorderDiagnostics?.text = if (store.recordingActive) {
-            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast: $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
+            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
         } else "Diagnostics start when you tap Start Recording."
         startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
         pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
@@ -472,8 +553,18 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun dispatchRecordedTap(step: PortalClickStep): Boolean {
         if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) return false
         val metrics = resources.displayMetrics
-        val x = step.xNorm * metrics.widthPixels
-        val y = step.yNorm * metrics.heightPixels
+        var normalizedX = step.xNorm
+        var normalizedY = step.yNorm
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation } catch (_: Exception) { step.displayRotation }
+        if (step.displayRotation in 0..3 && currentRotation in 0..3) {
+            when ((currentRotation - step.displayRotation + 4) % 4) {
+                1 -> { val oldX = normalizedX; normalizedX = 1f - normalizedY; normalizedY = oldX }
+                2 -> { normalizedX = 1f - normalizedX; normalizedY = 1f - normalizedY }
+                3 -> { val oldX = normalizedX; normalizedX = normalizedY; normalizedY = 1f - oldX }
+            }
+        }
+        val x = normalizedX.coerceIn(0f, 1f) * metrics.widthPixels
+        val y = normalizedY.coerceIn(0f, 1f) * metrics.heightPixels
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
