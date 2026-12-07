@@ -209,8 +209,13 @@ class NetworkWatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS || intent?.action == ACTION_RESTORE_MONITOR) {
             lastPolicyState = null
-            bindPrivilegedService()
+            if (isSmartMobileDataEnabled()) bindPrivilegedService()
             scheduleMobileDataPolicy()
+        } else if (intent?.action == ACTION_SMART_MOBILE_DATA_CHANGED) {
+            lastPolicyState = null
+            if (isSmartMobileDataEnabled()) bindPrivilegedService()
+            scheduleMobileDataPolicy()
+            updateNotification()
         }
         return START_STICKY
     }
@@ -247,6 +252,16 @@ class NetworkWatchService : Service() {
      * enabled and remains so until validated Wi-Fi returns.
      */
     private fun scheduleMobileDataPolicy() {
+        if (!isSmartMobileDataEnabled()) {
+            mainHandler.removeCallbacks(dataFallbackRunnable)
+            mainHandler.removeCallbacks(policyRetryRunnable)
+            retryWifiValidated = null
+            getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                .putString("smart_mobile_data_state", "DISABLED").apply()
+            return
+        }
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("smart_mobile_data_state", "ENABLED").apply()
         val now = SystemClock.elapsedRealtime()
         when (linkGuard.update(wifiState, now)) {
             SmartLinkGuard.Action.DISABLE_MOBILE_DATA -> {
@@ -278,6 +293,7 @@ class NetworkWatchService : Service() {
     }
 
     private fun applyMobileDataPolicy(wifiValidated: Boolean) {
+        if (!isSmartMobileDataEnabled()) return
         val service = privilegedService ?: return
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putString("mobile_data_target", if (wifiValidated) "OFF" else "ON")
@@ -341,6 +357,10 @@ class NetworkWatchService : Service() {
             }
         }
     }
+
+    private fun isSmartMobileDataEnabled(): Boolean =
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_SMART_MOBILE_DATA_ENABLED, false)
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -459,6 +479,8 @@ class NetworkWatchService : Service() {
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
+        const val PREF_SMART_MOBILE_DATA_ENABLED = "smart_mobile_data_enabled"
+        const val ACTION_SMART_MOBILE_DATA_CHANGED = "za.co.wifipilot.ai.SMART_MOBILE_DATA_CHANGED"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
         const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
     }
