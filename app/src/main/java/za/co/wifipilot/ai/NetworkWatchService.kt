@@ -14,6 +14,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -43,6 +44,7 @@ class NetworkWatchService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val linkGuard = SmartLinkGuard(GRACE_PERIOD_MS)
     private val wifiNetworks = ConcurrentHashMap<Network, SmartConnectivityPolicy.WifiState>()
+    private var lastPublishedWifiState: SmartConnectivityPolicy.WifiState? = null
 
     private val dataFallbackRunnable = Runnable {
         scheduleMobileDataPolicy()
@@ -131,6 +133,7 @@ class NetworkWatchService : Service() {
     }
 
     private fun recomputeWifiState() {
+        val previousState = wifiState
         wifiState = when {
             wifiNetworks.values.any { it == SmartConnectivityPolicy.WifiState.INTERNET_OK } ->
                 SmartConnectivityPolicy.WifiState.INTERNET_OK
@@ -139,7 +142,49 @@ class NetworkWatchService : Service() {
             wifiNetworks.isNotEmpty() -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             else -> SmartConnectivityPolicy.WifiState.DISCONNECTED
         }
+        if (wifiState != previousState) {
+            getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                .putString("last_wifi_transition", "${previousState.name} -> ${wifiState.name}")
+                .putLong("last_wifi_transition_elapsed", SystemClock.elapsedRealtime())
+                .apply()
+        }
+        publishWifiTelemetry()
         updateNotification()
+    }
+
+    /** Publishes privacy-safe radio telemetry; no SSID/BSSID is stored. */
+    @Suppress("DEPRECATION")
+    private fun publishWifiTelemetry() {
+        val info = try {
+            (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).connectionInfo
+        } catch (_: Throwable) { null }
+        val rssi = info?.rssi ?: -127
+        val level = if (rssi in -100..-1) WifiManager.calculateSignalLevel(rssi, 5) else -1
+        val linkSpeed = info?.linkSpeed ?: -1
+        val frequency = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) info?.frequency ?: -1 else -1
+        val band = when {
+            frequency in 2400..2500 -> "2.4 GHz"
+            frequency in 4900..5900 -> "5 GHz"
+            frequency in 5925..7125 -> "6 GHz"
+            else -> "unknown band"
+        }
+        val quality = when {
+            level < 0 -> "UNKNOWN"
+            level <= 1 -> "WEAK"
+            level == 2 -> "FAIR"
+            level == 3 -> "GOOD"
+            else -> "EXCELLENT"
+        }
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("wifi_rssi_dbm", rssi)
+            .putInt("wifi_signal_level", level)
+            .putString("wifi_signal_quality", quality)
+            .putInt("wifi_link_speed_mbps", linkSpeed)
+            .putInt("wifi_frequency_mhz", frequency)
+            .putString("wifi_band", band)
+            .putString("wifi_state", wifiState.name)
+            .putLong("wifi_telemetry_updated_elapsed", SystemClock.elapsedRealtime())
+            .apply()
     }
 
     override fun onCreate() {
@@ -203,7 +248,7 @@ class NetworkWatchService : Service() {
 
     /**
      * A validated Wi-Fi connection turns mobile data off immediately.
-     * Loss/unvalidated states get one 10-second grace window; a recovery within
+     * Loss/unvalidated states get one 15-second grace window; a recovery within
      * that window cancels fallback. Once the window expires, mobile data is
      * enabled and remains so until validated Wi-Fi returns.
      */
@@ -334,7 +379,6 @@ class NetworkWatchService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setOngoing(true)
             .setContentIntent(settingsPendingIntent)
-            .addAction(Notification.Action.Builder(null, "Internet controls", settingsPendingIntent).build())
             .build()
     }
 
@@ -386,7 +430,6 @@ class NetworkWatchService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
         mainHandler.removeCallbacks(policyRetryRunnable)
-        mainHandler.removeCallbacks(shizukuRetryRunnable)
         mainHandler.removeCallbacks(shizukuRetryRunnable)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("monitor_running", false)
