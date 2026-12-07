@@ -43,19 +43,24 @@ class PrivilegedUserService : IUserService.Stub() {
         }
     }
 
-    private fun runCommand(vararg args: String): String = try {
-        val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-        val finished = process.waitFor(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!finished) {
-            process.destroy()
-            if (!process.waitFor(250, TimeUnit.MILLISECONDS)) process.destroyForcibly()
-            return "ERROR:TimeoutException:command exceeded ${COMMAND_TIMEOUT_MS}ms"
+    private fun runCommand(vararg args: String): String {
+        return try {
+            val process = ProcessBuilder(*args).redirectErrorStream(true).start()
+            val finished = process.waitFor(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroy()
+                if (!process.waitFor(250, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+                "ERROR:TimeoutException:command exceeded ${COMMAND_TIMEOUT_MS}ms"
+            } else {
+                val output = process.inputStream.bufferedReader().use {
+                    it.readText().take(MAX_COMMAND_OUTPUT_CHARS).trim()
+                }
+                val exit = process.exitValue()
+                if (exit == 0) output else "exit=$exit $output"
+            }
+        } catch (t: Throwable) {
+            "ERROR:${t.javaClass.simpleName}:${t.message ?: "command failed"}"
         }
-        val output = process.inputStream.bufferedReader().use { it.readText().take(MAX_COMMAND_OUTPUT_CHARS).trim() }
-        val exit = process.exitValue()
-        if (exit == 0) output else "exit=$exit $output"
-    } catch (t: Throwable) {
-        "ERROR:${t.javaClass.simpleName}:${t.message ?: "command failed"}"
     }
 
     companion object {
