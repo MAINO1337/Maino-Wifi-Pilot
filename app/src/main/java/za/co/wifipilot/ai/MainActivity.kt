@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
     private var pendingPolicyRun = false
+    private var pendingManualMobileData: Boolean? = null
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
     private lateinit var accessibilityIndicator: TextView
@@ -54,7 +55,7 @@ class MainActivity : Activity() {
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(1)
+    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(2)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -63,9 +64,12 @@ class MainActivity : Activity() {
             try {
                 val report = privilegedService?.systemStatus ?: "No service response"
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku UserService connected\n$report"
-                if (pendingPolicyRun) {
-                    pendingPolicyRun = false
-                    executeMobileDataPolicy()
+                when {
+                    pendingManualMobileData != null -> executeManualMobileData(pendingManualMobileData!!)
+                    pendingPolicyRun -> {
+                        pendingPolicyRun = false
+                        executeMobileDataPolicy()
+                    }
                 }
             } catch (t: Throwable) {
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nUserService error: ${t.message}"
@@ -167,8 +171,20 @@ class MainActivity : Activity() {
             }
         }
         val runPolicy = Button(this).apply {
-            text = "Apply mobile-data policy now (ADB)"
+            text = "Apply automatic mobile-data policy now"
             setOnClickListener { requestMobileDataPolicy() }
+        }
+        val mobileDataOn = Button(this).apply {
+            text = "Turn mobile data ON now"
+            setOnClickListener { requestManualMobileData(true) }
+        }
+        val mobileDataOff = Button(this).apply {
+            text = "Turn mobile data OFF now"
+            setOnClickListener { requestManualMobileData(false) }
+        }
+        val phoneMac = Button(this).apply {
+            text = "Use Phone MAC for current Wi-Fi"
+            setOnClickListener { showPhoneMacInstructions() }
         }
         val advanced = Button(this).apply {
             text = "Set up Advanced System Access (Shizuku)"
@@ -222,6 +238,9 @@ class MainActivity : Activity() {
         root.addView(section("3  •  ADVANCED ACCESS & MOBILE DATA"))
         root.addView(advanced)
         root.addView(runPolicy)
+        root.addView(mobileDataOn)
+        root.addView(mobileDataOff)
+        root.addView(phoneMac)
         root.addView(section("4  •  CAPTIVE PORTAL AUTOMATION"))
         root.addView(portal)
         root.addView(recordPortal)
@@ -517,6 +536,48 @@ class MainActivity : Activity() {
     private fun requestMobileDataPolicy() {
         pendingPolicyRun = true
         bindPrivilegedService()
+    }
+
+    private fun requestManualMobileData(enabled: Boolean) {
+        pendingManualMobileData = enabled
+        bindPrivilegedService()
+    }
+
+    private fun executeManualMobileData(enabled: Boolean) {
+        val service = privilegedService ?: return
+        pendingManualMobileData = null
+        Thread {
+            try {
+                val report = service.setMobileDataEnabled(enabled)
+                val confirmed = report.contains("setting_readback=MATCH")
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putString("mobile_data_target", if (enabled) "ON" else "OFF")
+                    .putString("mobile_data_policy", if (confirmed) if (enabled) "ON" else "OFF" else "UNCONFIRMED")
+                    .putBoolean("mobile_data_confirmed", confirmed)
+                    .putString("mobile_data_report", report.take(700))
+                    .apply()
+                runOnUiThread {
+                    systemAccess.text = "ADVANCED SYSTEM ACCESS\nManual mobile-data request: " + (if (enabled) "ON" else "OFF") + "\n" + report
+                    Toast.makeText(this, if (confirmed) "Mobile-data setting read-back matched. Verify actual cellular connectivity." else "Android did not confirm the mobile-data setting. See diagnostic report.", Toast.LENGTH_LONG).show()
+                    refreshShizukuStatus()
+                    refreshFeatureIndicators()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { systemAccess.text = "ADVANCED SYSTEM ACCESS\nManual mobile-data operation failed: " + t.message }
+            }
+        }.start()
+    }
+
+    private fun showPhoneMacInstructions() {
+        AlertDialog.Builder(this)
+            .setTitle("Use the phone's factory MAC address")
+            .setMessage(
+                "Android controls MAC randomization per saved Wi-Fi network. Open Wi-Fi settings, select the connected network, open Privacy / MAC address type, then choose Use device MAC (wording varies by HONOR software).\n\n" +
+                "Maino cannot silently force this setting on Android 14: changing an existing network's MAC policy requires privileged Wi-Fi configuration permissions that Shizuku shell access does not normally grant. This button opens system settings so you can apply the supported device setting."
+            )
+            .setPositiveButton("Open Wi-Fi settings") { _, _ -> startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun bindPrivilegedService() {
