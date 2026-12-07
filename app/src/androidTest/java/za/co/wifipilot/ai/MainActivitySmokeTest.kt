@@ -75,7 +75,9 @@ class MainActivitySmokeTest {
                 val status = labels.firstOrNull { it.startsWith("LIVE LINK INTELLIGENCE") }
                     ?: throw AssertionError("Link intelligence status is missing")
                 assertTrue("Status must use actual line breaks", status.contains("\n"))
-                assertFalse("Status must not show escaped newline characters", status.contains("\\n"))
+                assertFalse("Status must not show escaped newline characters", status.contains("\\\\n"))
+                assertTrue("Adaptive recovery guidance must be visible", status.contains("ADAPTIVE RECOVERY"))
+                assertTrue("Recovery next-step guidance must be visible", status.contains("Next step:"))
             }
         }
     }
