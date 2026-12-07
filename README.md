@@ -35,7 +35,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 
 - User-started foreground monitoring service.
 - Concurrent tracking of multiple Wi-Fi Network objects.
-- Privacy-safe local Wi-Fi history: up to 288 samples (24 hours at five-minute intervals), tracking RSSI and validation state without storing SSID, BSSID, IP address or portal text.
+- Privacy-safe local Wi-Fi history: up to 288 samples (about 24 hours of continuous monitoring at five-minute intervals), tracking RSSI and validation state without storing SSID, BSSID, IP address or portal text.
 - Link-health score combines signal quality (65%) and validated internet availability (35%); trend is calculated from older versus recent samples and is marked insufficient until four samples exist.
 - Fifteen-second link grace/debounce state machine.
 - Validated Wi-Fi immediately cancels the fallback timer.
