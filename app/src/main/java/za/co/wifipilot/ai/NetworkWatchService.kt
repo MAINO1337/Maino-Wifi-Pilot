@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
 import android.provider.Settings
 
 /**
- * Event-driven Wi-Fi observer. A short loss is given a 10-second grace window
+ * Event-driven Wi-Fi observer. A short loss is given a 15-second grace window
  * before enabling mobile data. Validated Wi-Fi immediately cancels the window.
  * Android remains responsible for Wi-Fi association and network selection.
  */
@@ -151,7 +151,7 @@ class NetworkWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS) {
+        if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS || intent?.action == ACTION_RESTORE_MONITOR) {
             lastPolicyState = null
             bindPrivilegedService()
             scheduleMobileDataPolicy()
@@ -393,9 +393,9 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
-        private const val GRACE_PERIOD_MS = 10_000L
+        private const val GRACE_PERIOD_MS = 15_000L\n        private const val SHIZUKU_RETRY_MS = 15_000L
         private const val POLICY_RETRY_MS = 3_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
-        const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
+        const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"\n        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
     }
 }
