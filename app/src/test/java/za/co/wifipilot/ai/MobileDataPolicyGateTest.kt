@@ -54,4 +54,44 @@ class MobileDataPolicyGateTest {
             )
         )
     }
+
+    @Test fun enableIsAllowedForCaptivePortalAfterGraceExpires() {
+        assertTrue(
+            MobileDataPolicyGate.shouldExecute(
+                requestedWifiValidated = false,
+                currentWifiState = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL,
+                fallbackDue = true
+            )
+        )
+    }
+
+    @Test fun enableIsAllowedForNoInternetWifiAfterGraceExpires() {
+        assertTrue(
+            MobileDataPolicyGate.shouldExecute(
+                requestedWifiValidated = false,
+                currentWifiState = SmartConnectivityPolicy.WifiState.NO_INTERNET,
+                fallbackDue = true
+            )
+        )
+    }
+
+    @Test fun enableIsAllowedWhenWifiIsDisconnectedAfterGraceExpires() {
+        assertTrue(
+            MobileDataPolicyGate.shouldExecute(
+                requestedWifiValidated = false,
+                currentWifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED,
+                fallbackDue = true
+            )
+        )
+    }
+
+    @Test fun disableIsRejectedForCaptivePortal() {
+        assertFalse(
+            MobileDataPolicyGate.shouldExecute(
+                requestedWifiValidated = true,
+                currentWifiState = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL,
+                fallbackDue = false
+            )
+        )
+    }
 }
