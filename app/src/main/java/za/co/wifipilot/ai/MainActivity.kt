@@ -264,7 +264,7 @@ class MainActivity : Activity() {
             setPadding(40, 8, 40, 8)
         }
         menu.addView(TextView(this).apply {
-            text = "Saved network: $network\\nSaved interactions: ${steps.size}\\n$state"
+            text = "Saved network: $network\nSaved interactions: ${steps.size}\n$state"
             textSize = 14f
             setTextColor(0xFF526777.toInt())
             setPadding(0, 0, 0, 18)
@@ -443,16 +443,16 @@ class MainActivity : Activity() {
         val weakPercent = prefs.getInt("wifi_health_weak_percent", 0)
         val unvalidatedPercent = prefs.getInt("wifi_health_unvalidated_percent", 0)
         linkIntelligenceIndicator.text = buildString {
-            append("LIVE LINK INTELLIGENCE\\n")
-            append("Wi-Fi state: ").append(wifiState).append("\\n")
-            append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\\n")
-            append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\\n")
+            append("LIVE LINK INTELLIGENCE\n")
+            append("Wi-Fi state: ").append(wifiState).append("\n")
+            append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\n")
+            append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\n")
             append("24h link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
-                .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\\n")
+                .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\n")
             append("History: ").append(healthSamples).append("/288 samples • weak signal ")
-                .append(weakPercent).append("% • no internet ").append(unvalidatedPercent).append("%\\n")
+                .append(weakPercent).append("% • no internet ").append(unvalidatedPercent).append("%\n")
             append("Last transition: ").append(transition)
-            if (graceRemaining >= 0L) append("\\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
+            if (graceRemaining >= 0L) append("\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
         }
         shizukuIndicator.text = buildString {
             append(if (appInstalled) "✓" else "✕").append(" Shizuku app installed\n")
