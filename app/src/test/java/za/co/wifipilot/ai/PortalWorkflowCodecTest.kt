@@ -14,6 +14,24 @@ class PortalWorkflowCodecTest {
         assertEquals(steps, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(steps)))
     }
 
+    @Test fun roundTripsPhysicalTapCoordinatesAndDisplayMetadata() {
+        val step = PortalClickStep(
+            240L, "", "WebView control", "android.webkit.WebView",
+            0.42f, 0.73f, 432, 1183, 1080, 2560, 0, "touch"
+        )
+        assertEquals(step, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(listOf(step))).single())
+    }
+
+    @Test fun readsLegacyFourAndSixFieldWorkflows() {
+        val legacyFour = "0||||"
+        val legacySix = "0||||0.25|0.75"
+        assertEquals(1, PortalWorkflowCodec.decode(legacyFour).size)
+        val decoded = PortalWorkflowCodec.decode(legacySix).single()
+        assertEquals(0.25f, decoded.xNorm)
+        assertEquals(0.75f, decoded.yNorm)
+        assertEquals("bounds", decoded.coordinateSource)
+    }
+
     @Test fun capsStepDelayAtThirtySeconds() {
         val decoded = PortalWorkflowCodec.decode(
             PortalWorkflowCodec.encode(listOf(PortalClickStep(90_000L, "", "Continue", "Button")))
