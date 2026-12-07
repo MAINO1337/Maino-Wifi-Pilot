@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var replayIndicator: TextView
     private lateinit var batteryIndicator: TextView
     private lateinit var shizukuIndicator: TextView
+    private lateinit var linkIntelligenceIndicator: TextView
     private var monitorToggleButton: Button? = null
     private val statusHandler = Handler(Looper.getMainLooper())
     private val statusRefreshRunnable = object : Runnable {
@@ -143,6 +144,7 @@ class MainActivity : Activity() {
         replayIndicator = indicator()
         batteryIndicator = indicator()
         shizukuIndicator = indicator()
+        linkIntelligenceIndicator = indicator()
         val start = Button(this).apply {
             text = "Start Smart Stay Alive"
             setOnClickListener {
@@ -204,6 +206,7 @@ class MainActivity : Activity() {
         root.addView(replayIndicator)
         root.addView(batteryIndicator)
         root.addView(shizukuIndicator)
+        root.addView(linkIntelligenceIndicator)
         fun section(label: String) = TextView(this).apply {
             text = label
             textSize = 12f
@@ -420,6 +423,21 @@ class MainActivity : Activity() {
         val policyTarget = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
         val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
         val dataControllerActive = monitorRunning && bridgeBound && policyConfirmed
+        val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
+        val rssi = prefs.getInt("wifi_rssi_dbm", -127)
+        val signalQuality = prefs.getString("wifi_signal_quality", "UNKNOWN") ?: "UNKNOWN"
+        val linkSpeed = prefs.getInt("wifi_link_speed_mbps", -1)
+        val band = prefs.getString("wifi_band", "unknown band") ?: "unknown band"
+        val transition = prefs.getString("last_wifi_transition", "No transition recorded") ?: "No transition recorded"
+        val graceRemaining = prefs.getLong("link_grace_remaining_ms", -1L)
+        linkIntelligenceIndicator.text = buildString {
+            append("LIVE LINK INTELLIGENCE\\n")
+            append("Wi-Fi state: ").append(wifiState).append("\\n")
+            append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\\n")
+            append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\\n")
+            append("Last transition: ").append(transition)
+            if (graceRemaining >= 0L) append("\\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
+        }
         shizukuIndicator.text = buildString {
             append(if (appInstalled) "✓" else "✕").append(" Shizuku app installed\n")
             append(if (binderReady) "✓" else "✕").append(" Shizuku service running\n")
