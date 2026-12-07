@@ -47,6 +47,10 @@ class NetworkWatchService : Service() {
         scheduleMobileDataPolicy()
         updateNotification()
     }
+    @Volatile private var retryWifiValidated: Boolean? = null
+    private val policyRetryRunnable = Runnable {
+        retryWifiValidated?.let { applyMobileDataPolicy(it) }
+    }
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -177,14 +181,20 @@ class NetworkWatchService : Service() {
         when (linkGuard.update(wifiState, now)) {
             SmartLinkGuard.Action.DISABLE_MOBILE_DATA -> {
                 mainHandler.removeCallbacks(dataFallbackRunnable)
+                mainHandler.removeCallbacks(policyRetryRunnable)
+                retryWifiValidated = null
                 applyMobileDataPolicy(true)
             }
             SmartLinkGuard.Action.WAIT -> {
                 mainHandler.removeCallbacks(dataFallbackRunnable)
+                mainHandler.removeCallbacks(policyRetryRunnable)
+                retryWifiValidated = null
                 mainHandler.postDelayed(dataFallbackRunnable, linkGuard.remainingMs(now).coerceAtLeast(1L))
             }
             SmartLinkGuard.Action.ENABLE_MOBILE_DATA -> {
                 mainHandler.removeCallbacks(dataFallbackRunnable)
+                mainHandler.removeCallbacks(policyRetryRunnable)
+                retryWifiValidated = null
                 applyMobileDataPolicy(false)
             }
             SmartLinkGuard.Action.KEEP_CURRENT -> {
@@ -213,8 +223,18 @@ class NetworkWatchService : Service() {
                 )
                 if (stillValid) {
                     val report = service.applyMobileDataPolicy(wifiValidated)
-                    lastPolicyState = wifiValidated
                     val confirmed = report.contains("setting_readback=MATCH")
+                    if (confirmed) {
+                        lastPolicyState = wifiValidated
+                        retryWifiValidated = null
+                        mainHandler.removeCallbacks(policyRetryRunnable)
+                    } else {
+                        // Do not treat an unconfirmed command as applied. Retry
+                        // while the requested network state remains current.
+                        retryWifiValidated = wifiValidated
+                        mainHandler.removeCallbacks(policyRetryRunnable)
+                        mainHandler.postDelayed(policyRetryRunnable, POLICY_RETRY_MS)
+                    }
                     getSystemService(NotificationManager::class.java).notify(
                         NOTIFICATION_ID,
                         buildNotification(
@@ -297,6 +317,7 @@ class NetworkWatchService : Service() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
+        mainHandler.removeCallbacks(policyRetryRunnable)
         try { Shizuku.removeBinderReceivedListener(binderReceivedListener) } catch (_: Throwable) { }
         try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) { }
         if (privilegedBinding || privilegedService != null) {
@@ -320,6 +341,7 @@ class NetworkWatchService : Service() {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
         private const val GRACE_PERIOD_MS = 10_000L
+        private const val POLICY_RETRY_MS = 3_000L
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
     }
 }
