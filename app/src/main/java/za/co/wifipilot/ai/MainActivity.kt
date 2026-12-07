@@ -306,12 +306,13 @@ class MainActivity : Activity() {
             return
         }
         portalWorkflowStore.autoReplayEnabled = false
+        portalWorkflowStore.recordingActive = false
         portalWorkflowStore.recordingPaused = false
         portalWorkflowStore.recordingArmed = true
         sendBroadcast(Intent(PortalAccessibilityService.ACTION_REFRESH_RECORDER).setPackage(packageName))
         AlertDialog.Builder(this)
-            .setTitle("Record captive-portal login")
-            .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Use the floating recorder's Stop & Save button when the login is complete.")
+            .setTitle("Recorder ready")
+            .setMessage("The floating recorder is ready for this Wi-Fi network. Switch to the captive-portal sign-in page, then tap Start Recording on the floating panel. Maino records button labels, view IDs and delays only; typed text and passwords are excluded. Tap Stop & Save when finished.")
             .setPositiveButton("Open Internet controls") { _, _ ->
                 Android14Workarounds.openInternetPanel(this)
             }
@@ -321,6 +322,7 @@ class MainActivity : Activity() {
 
     private fun stopPortalRecording() {
         portalWorkflowStore.recordingArmed = false
+        portalWorkflowStore.recordingActive = false
         portalWorkflowStore.saveSteps(portalWorkflowStore.loadSteps())
         sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(packageName))
         val count = portalWorkflowStore.loadSteps().size
