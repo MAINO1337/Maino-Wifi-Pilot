@@ -61,6 +61,7 @@ class NetworkWatchService : Service() {
             privilegedService = IUserService.Stub.asInterface(binder)
             privilegedBinding = false
             lastPolicyState = null
+            publishRuntimeStatus("BRIDGE_CONNECTED")
             scheduleMobileDataPolicy()
             updateNotification()
         }
@@ -68,6 +69,7 @@ class NetworkWatchService : Service() {
             privilegedService = null
             privilegedBinding = false
             lastPolicyState = null
+            publishRuntimeStatus("BRIDGE_DISCONNECTED")
             updateNotification()
         }
     }
@@ -77,6 +79,7 @@ class NetworkWatchService : Service() {
         privilegedService = null
         privilegedBinding = false
         lastPolicyState = null
+        publishRuntimeStatus("SHIZUKU_BINDER_LOST")
         updateNotification()
     }
 
@@ -159,15 +162,25 @@ class NetworkWatchService : Service() {
     private fun bindPrivilegedService() {
         if (privilegedService != null || privilegedBinding) return
         val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
-        if (!ready) return
+        if (!ready) {
+            publishRuntimeStatus("SHIZUKU_NOT_RUNNING")
+            return
+        }
         val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
         if (!granted) {
+            publishRuntimeStatus("PERMISSION_REQUIRED")
             updateNotification()
             return
         }
         privilegedBinding = true
-        try { Shizuku.bindUserService(userServiceArgs, userServiceConnection) }
-        catch (_: Throwable) { privilegedBinding = false; updateNotification() }
+        try {
+            Shizuku.bindUserService(userServiceArgs, userServiceConnection)
+            publishRuntimeStatus("BRIDGE_LOADING")
+        } catch (_: Throwable) {
+            privilegedBinding = false
+            publishRuntimeStatus("BRIDGE_LOAD_FAILED")
+            updateNotification()
+        }
     }
 
     /**
@@ -225,6 +238,13 @@ class NetworkWatchService : Service() {
                 if (stillValid) {
                     val report = service.applyMobileDataPolicy(wifiValidated)
                     val confirmed = report.contains("setting_readback=MATCH")
+                    getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                        .putString("mobile_data_policy", if (confirmed) {
+                            if (wifiValidated) "OFF" else "ON"
+                        } else "UNCONFIRMED")
+                        .putBoolean("mobile_data_confirmed", confirmed)
+                        .putString("mobile_data_report", report.take(700))
+                        .apply()
                     if (confirmed) {
                         lastPolicyState = wifiValidated
                         retryWifiValidated = null
@@ -294,8 +314,31 @@ class NetworkWatchService : Service() {
             .build()
     }
 
+    private fun publishRuntimeStatus(bridgeState: String? = null) {
+        val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        val granted = ready && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) { false }
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("shizuku_binder_ready", ready)
+            .putBoolean("shizuku_permission_granted", granted)
+            .putBoolean("user_service_bound", privilegedService != null)
+            .putBoolean("user_service_loading", privilegedBinding)
+            .putString("bridge_state", bridgeState ?: when {
+                privilegedService != null -> "BRIDGE_CONNECTED"
+                privilegedBinding -> "BRIDGE_LOADING"
+                !ready -> "SHIZUKU_NOT_RUNNING"
+                !granted -> "PERMISSION_REQUIRED"
+                else -> "BRIDGE_NOT_BOUND"
+            })
+            .putString("wifi_state", wifiState.name)
+            .putBoolean("monitor_running", true)
+            .apply()
+    }
+
     private fun updateNotification() {
         if (!::connectivity.isInitialized) return
+        publishRuntimeStatus()
         scheduleMobileDataPolicy()
         val decision = SmartConnectivityPolicy.evaluate(wifiState)
         val defaultNetwork = connectivity.activeNetwork
@@ -319,6 +362,9 @@ class NetworkWatchService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
         mainHandler.removeCallbacks(policyRetryRunnable)
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("monitor_running", false)
+            .apply()
         try { Shizuku.removeBinderReceivedListener(binderReceivedListener) } catch (_: Throwable) { }
         try { Shizuku.removeBinderDeadListener(binderDeadListener) } catch (_: Throwable) { }
         if (privilegedBinding || privilegedService != null) {
@@ -343,6 +389,7 @@ class NetworkWatchService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val GRACE_PERIOD_MS = 10_000L
         private const val POLICY_RETRY_MS = 3_000L
+        const val RUNTIME_PREFS = "maino_runtime_status"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
     }
 }
