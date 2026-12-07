@@ -61,6 +61,14 @@ class PortalAccessibilityService : AccessibilityService() {
     private var recordingStartedAt = 0L
     private var overlayExpanded = true
     private var receiverRegistered = false
+    // Privacy-safe counts and package/class names only; never page text or input values.
+    private var diagnosticEvents = 0
+    private var diagnosticClicks = 0
+    private var diagnosticSources = 0
+    private var diagnosticLastEvent = "none"
+    private var diagnosticLastPackage = "none"
+    private var diagnosticLastSourceClass = "none"
+    private var recorderDiagnostics: TextView? = null
     private val hideInteractionFeedback = Runnable {
         interactionFeedback?.animate()?.alpha(0f)?.translationY(-dp(8).toFloat())?.setDuration(180L)?.withEndAction {
             interactionFeedback?.visibility = View.GONE
@@ -100,6 +108,21 @@ class PortalAccessibilityService : AccessibilityService() {
         if(!::store.isInitialized) return
         syncRecorderOverlay()
         if(event==null) return
+        if (store.recordingActive) {
+            diagnosticEvents++
+            diagnosticLastEvent = eventTypeName(event.eventType)
+            diagnosticLastPackage = event.packageName?.toString()?.substringAfterLast('.') ?: "unknown"
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                diagnosticClicks++
+                val diagnosticSource = event.source
+                if (diagnosticSource != null) {
+                    diagnosticSources++
+                    diagnosticLastSourceClass = diagnosticSource.className?.toString()?.substringAfterLast('.') ?: "unknown"
+                    diagnosticSource.recycle()
+                } else diagnosticLastSourceClass = "source=null"
+            }
+            updateRecorderOverlay()
+        }
         val root = rootInActiveWindow
         try {
             // Some portal providers emit a valid click event even when Android
@@ -245,6 +268,7 @@ class PortalAccessibilityService : AccessibilityService() {
         val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(Color.rgb(19,37,60)); cornerRadius=dp(16).toFloat(); setStroke(dp(1),Color.rgb(77,137,190)) }; elevation=dp(8).toFloat() }
         val header=TextView(this).apply { text="● MAINO • RECORDER • DRAG / TAP TO COLLAPSE"; textSize=13f; setTextColor(Color.WHITE); setPadding(dp(4),dp(4),dp(4),dp(8)); setOnTouchListener { _,e -> dragOverlay(e) } }
         val status=TextView(this).apply { textSize=12f; setTextColor(Color.rgb(210,225,240)); setPadding(dp(4),dp(2),dp(4),dp(4)) }
+        val diagnostics=TextView(this).apply { textSize=10f; setTextColor(Color.rgb(170,195,220)); setPadding(dp(4),dp(0),dp(4),dp(6)) }
         val count=TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); setPadding(dp(4),dp(2),dp(4),dp(8)) }
         val feedback=TextView(this).apply {
             textSize=12f
@@ -261,8 +285,8 @@ class PortalAccessibilityService : AccessibilityService() {
         controls.addView(start,LinearLayout.LayoutParams(0,dp(44),1f)); controls.addView(pause,LinearLayout.LayoutParams(0,dp(44),1f)); body.addView(count); body.addView(feedback); body.addView(controls)
         val stopRow=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
         stopRow.addView(stop,LinearLayout.LayoutParams(-1,dp(44)))
-        body.addView(stopRow); panel.addView(header); panel.addView(status); panel.addView(body)
-        startButton=start; recorderStatus=status; recorderCount=count; interactionFeedback=feedback; recorderBody=body; pauseButton=pause
+        body.addView(stopRow); panel.addView(header); panel.addView(status); panel.addView(diagnostics); panel.addView(body)
+        startButton=start; recorderStatus=status; recorderCount=count; recorderDiagnostics=diagnostics; interactionFeedback=feedback; recorderBody=body; pauseButton=pause
         val params=WindowManager.LayoutParams(dp(300),WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
         try { wm.addView(panel,params); recorderOverlay=panel; overlayParams=params; overlayExpanded=true; handler.removeCallbacks(overlayTicker); handler.post(overlayTicker) } catch(_:Exception) { recorderOverlay=null; notifyStatus("Recorder overlay could not be displayed. Check Accessibility Service status.") }
     }
@@ -287,6 +311,8 @@ class PortalAccessibilityService : AccessibilityService() {
         if (!::store.isInitialized || !store.recordingArmed || store.recordingActive) return
         recordedSteps.clear()
         store.saveDraftSteps(emptyList())
+        diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
+        diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
         recordingPackage = null
         lastRecordedClickAt = 0L
         recordingStartedAt = SystemClock.elapsedRealtime()
@@ -305,13 +331,24 @@ class PortalAccessibilityService : AccessibilityService() {
             else -> "RECORDING • $ssid • %02d:%02d".format(elapsed / 60L, elapsed % 60L)
         }
         recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
+        recorderDiagnostics?.text = if (store.recordingActive) {
+            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast: $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
+        } else "Diagnostics start when you tap Start Recording."
         startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
         pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
         pauseButton?.text = if (store.recordingPaused) "Resume" else "Pause"
         pauseButton?.isEnabled = store.recordingActive
     }
     private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingActive=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
-    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; interactionFeedback=null; startButton=null; pauseButton=null; overlayParams=null }
+    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; recorderDiagnostics=null; interactionFeedback=null; startButton=null; pauseButton=null; overlayParams=null }
+    private fun eventTypeName(type: Int): String = when (type) {
+        AccessibilityEvent.TYPE_VIEW_CLICKED -> "CLICK"
+        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "WINDOW"
+        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> "CONTENT"
+        AccessibilityEvent.TYPE_VIEW_SCROLLED -> "SCROLL"
+        AccessibilityEvent.TYPE_VIEW_FOCUSED -> "FOCUS"
+        else -> "TYPE_$type"
+    }
     private fun dp(value:Int):Int=(value*resources.displayMetrics.density).toInt()
     private fun startReplay(steps: List<PortalClickStep>, index: Int) {
         if (index >= steps.size) {
