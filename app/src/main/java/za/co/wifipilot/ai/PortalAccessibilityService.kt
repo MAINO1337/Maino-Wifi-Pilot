@@ -369,7 +369,12 @@ class PortalAccessibilityService : AccessibilityService() {
         val source = event.source
             ?: findClickSourceFromEventText(activeRoot, event)
             ?: physicalTap?.let { tap -> activeRoot?.let { findNodeAtPoint(it, tap.xPx, tap.yPx) } }
-            ?: return
+        if (source == null) {
+            // Keep the tap eligible for the delayed clickable-node fallback if
+            // this click event arrived without a usable active-window tree.
+            if (physicalTap != null) pendingPhysicalTaps += physicalTap
+            return
+        }
         var target = source
         try {
             // WebViews and native layouts often expose the label on a child
