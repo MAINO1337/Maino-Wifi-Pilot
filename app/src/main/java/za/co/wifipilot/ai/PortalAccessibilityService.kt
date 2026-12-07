@@ -205,7 +205,7 @@ class PortalAccessibilityService : AccessibilityService() {
 
     private fun isSafeToBindRecordingPackage(event: AccessibilityEvent): Boolean {
         val source = event.source ?: return false
-        var target = source
+        var target: AccessibilityNodeInfo = source!!
         try {
             for (depth in 0 until 5) {
                 val className = target.className?.toString().orEmpty()
