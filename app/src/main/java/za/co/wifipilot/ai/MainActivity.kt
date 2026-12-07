@@ -440,6 +440,7 @@ class MainActivity : Activity() {
         val signalQuality = prefs.getString("wifi_signal_quality", "UNKNOWN") ?: "UNKNOWN"
         val linkSpeed = prefs.getInt("wifi_link_speed_mbps", -1)
         val band = prefs.getString("wifi_band", "unknown band") ?: "unknown band"
+        val defaultRoute = prefs.getString("default_route_transport", "UNKNOWN") ?: "UNKNOWN"
         val transition = prefs.getString("last_wifi_transition", "No transition recorded") ?: "No transition recorded"
         val graceRemaining = prefs.getLong("link_grace_remaining_ms", -1L)
         val healthScore = prefs.getInt("wifi_health_score", -1)
@@ -457,6 +458,7 @@ class MainActivity : Activity() {
             append("Wi-Fi state: ").append(wifiState).append("\n")
             append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\n")
             append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\n")
+            append("Android default route: ").append(defaultRoute.replace('_', ' ')).append(" (route only; not an internet test)\n")
             append("Rolling link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
                 .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\n")
             append("History: ").append(healthSamples).append("/288 samples • weak signal ")
@@ -483,6 +485,7 @@ class MainActivity : Activity() {
                 .append(" Smart Mobile Data: ").append(if (smartMobileDataEnabled) "ENABLED" else "DISABLED")
                 .append(" • controller ").append(if (dataControllerActive) "ARMED" else "NOT READY")
                 .append("\nMobile-data target: ").append(policyTarget)
+                .append("\nAndroid default route: ").append(defaultRoute.replace('_', ' '))
                 .append("\nSwitch read-back: ")
                 .append(if (policyConfirmed) policy else "PENDING / NOT CONFIRMED")
         }
