@@ -89,6 +89,21 @@ class WifiLinkHistoryTest {
         assertEquals(0, summary.weakSignalPercent)
     }
 
+    @Test fun unknownRssiUsesNeutralSignalContributionInsteadOfZero() {
+        val validated = WifiLinkHistory.analyse(listOf(sample(1_000L, -127)))!!
+        val unvalidated = WifiLinkHistory.analyse(listOf(
+            sample(1_000L, -127, SmartConnectivityPolicy.WifiState.NO_INTERNET)
+        ))!!
+        assertEquals(67, validated.score)
+        assertEquals(32, unvalidated.score)
+        assertTrue(validated.score > unvalidated.score)
+    }
+
+    @Test fun unknownRssiDoesNotCreateFalseSignalTrend() {
+        val summary = WifiLinkHistory.analyse((1L..4L).map { sample(it, -127) })!!
+        assertEquals(WifiLinkHistory.Trend.STABLE, summary.trend)
+    }
+
     @Test fun detectsImprovingAndDegradingTrends() {
         val improving = listOf(sample(1, -88), sample(2, -85), sample(3, -55), sample(4, -50))
         val degrading = improving.reversed().mapIndexed { index, item -> item.copy(timestampMs = index + 1L) }
