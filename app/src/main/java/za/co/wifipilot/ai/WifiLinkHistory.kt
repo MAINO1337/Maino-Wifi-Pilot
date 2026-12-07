@@ -1,0 +1,85 @@
+package za.co.wifipilot.ai
+
+/**
+ * Bounded, local-only Wi-Fi history. Samples contain radio quality and network
+ * validation state only; SSID, BSSID, IP addresses and portal text are excluded.
+ */
+internal object WifiLinkHistory {
+    const val MAX_SAMPLES = 288 // 24 hours at the five-minute sampling interval.
+
+    enum class Trend { IMPROVING, STABLE, DEGRADING, INSUFFICIENT_DATA }
+
+    data class Sample(
+        val timestampMs: Long,
+        val rssiDbm: Int,
+        val state: SmartConnectivityPolicy.WifiState
+    )
+
+    data class Summary(
+        val score: Int,
+        val trend: Trend,
+        val sampleCount: Int,
+        val weakSignalPercent: Int,
+        val unvalidatedPercent: Int
+    )
+
+    fun decode(encoded: String?): List<Sample> {
+        if (encoded.isNullOrBlank()) return emptyList()
+        return encoded.split(';').mapNotNull { item ->
+            val fields = item.split(',')
+            if (fields.size != 3) return@mapNotNull null
+            val timestamp = fields[0].toLongOrNull() ?: return@mapNotNull null
+            val rssi = fields[1].toIntOrNull() ?: return@mapNotNull null
+            val state = runCatching { SmartConnectivityPolicy.WifiState.valueOf(fields[2]) }.getOrNull()
+                ?: return@mapNotNull null
+            if (timestamp <= 0L || rssi !in -127..0) return@mapNotNull null
+            Sample(timestamp, rssi, state)
+        }.sortedBy { it.timestampMs }.takeLast(MAX_SAMPLES)
+    }
+
+    fun encode(samples: List<Sample>): String =
+        samples.sortedBy { it.timestampMs }.takeLast(MAX_SAMPLES).joinToString(";") {
+            "${it.timestampMs},${it.rssiDbm},${it.state.name}"
+        }
+
+    fun append(samples: List<Sample>, sample: Sample): List<Sample> =
+        (samples.filterNot { it.timestampMs == sample.timestampMs } + sample)
+            .sortedBy { it.timestampMs }
+            .takeLast(MAX_SAMPLES)
+
+    fun analyse(samples: List<Sample>): Summary? {
+        if (samples.isEmpty()) return null
+        val ordered = samples.sortedBy { it.timestampMs }.takeLast(MAX_SAMPLES)
+        val scores = ordered.map(::sampleScore)
+        val average = scores.average().toInt().coerceIn(0, 100)
+        val connected = ordered.filter { it.state != SmartConnectivityPolicy.WifiState.DISCONNECTED }
+        val weakPercent = if (connected.isEmpty()) 0 else
+            connected.count { it.rssiDbm in -100..-80 } * 100 / connected.size
+        val unvalidatedPercent = ordered.count {
+            it.state != SmartConnectivityPolicy.WifiState.INTERNET_OK
+        } * 100 / ordered.size
+
+        val trend = if (scores.size < 4) {
+            Trend.INSUFFICIENT_DATA
+        } else {
+            val midpoint = scores.size / 2
+            val olderAverage = scores.take(midpoint).average()
+            val recentAverage = scores.drop(midpoint).average()
+            when {
+                recentAverage - olderAverage >= 8.0 -> Trend.IMPROVING
+                olderAverage - recentAverage >= 8.0 -> Trend.DEGRADING
+                else -> Trend.STABLE
+            }
+        }
+        return Summary(average, trend, ordered.size, weakPercent, unvalidatedPercent)
+    }
+
+    private fun sampleScore(sample: Sample): Int {
+        if (sample.state == SmartConnectivityPolicy.WifiState.DISCONNECTED) return 0
+        val signalScore = if (sample.rssiDbm in -100..-1) {
+            ((sample.rssiDbm + 90) * 100 / 40).coerceIn(0, 100)
+        } else 0
+        val validationScore = if (sample.state == SmartConnectivityPolicy.WifiState.INTERNET_OK) 100 else 0
+        return (signalScore * 65 + validationScore * 35) / 100
+    }
+}
