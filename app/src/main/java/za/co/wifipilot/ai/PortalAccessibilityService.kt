@@ -438,6 +438,16 @@ class PortalAccessibilityService : AccessibilityService() {
             return targets
         }
 
+        // WebView controls can expose misleading or duplicated accessibility
+        // selectors. Their recorded screen position is therefore the primary
+        // replay target; selectors remain the fallback for native controls.
+        if (step.xNorm in 0f..1f && step.yNorm in 0f..1f &&
+            (step.className.contains("WebView", true) ||
+                step.text.equals("WebView control", true) ||
+                step.viewId.isBlank())) {
+            if (dispatchRecordedTap(step)) return true
+        }
+
         var targets = findTargets()
         // A view-ID can resolve to a non-actionable label. If so, try the
         // recorded label and climb to its clickable parent before giving up.
@@ -455,11 +465,15 @@ class PortalAccessibilityService : AccessibilityService() {
         targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
         if (success) return true
 
-        // Fallback for WebView nodes with no stable accessible selector:
-        // replay the recorded tap point, scaled to the current display.
+        // Last-resort coordinate replay for controls without usable selectors.
+        return dispatchRecordedTap(step)
+    }
+
+    private fun dispatchRecordedTap(step: PortalClickStep): Boolean {
         if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) return false
-        val x = step.xNorm * resources.displayMetrics.widthPixels
-        val y = step.yNorm * resources.displayMetrics.heightPixels
+        val metrics = resources.displayMetrics
+        val x = step.xNorm * metrics.widthPixels
+        val y = step.yNorm * metrics.heightPixels
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
