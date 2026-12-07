@@ -77,7 +77,7 @@ class NetworkWatchService : Service() {
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).processNameSuffix("networkguard").debuggable(true).version(1)
+    ).daemon(false).processNameSuffix("networkguard").debuggable(true).version(2)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
