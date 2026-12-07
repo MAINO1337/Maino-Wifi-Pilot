@@ -712,8 +712,11 @@ class MainActivity : Activity() {
             pendingSmartMobileDataPermission = false
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
-            if (pendingSmartMobileDataPermission) {
-                pendingSmartMobileDataPermission = false
+            val smartFeatureWasWaiting = pendingSmartMobileDataPermission ||
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+                    .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+            pendingSmartMobileDataPermission = false
+            if (smartFeatureWasWaiting) {
                 getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
                     .putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
                     .apply()
