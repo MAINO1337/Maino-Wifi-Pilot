@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.ScrollView
@@ -38,6 +40,16 @@ class MainActivity : Activity() {
     private lateinit var batteryIndicator: TextView
     private lateinit var shizukuIndicator: TextView
     private var monitorToggleButton: Button? = null
+    private val statusHandler = Handler(Looper.getMainLooper())
+    private val statusRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing) {
+                refreshFeatureIndicators()
+                refreshShizukuStatus()
+                statusHandler.postDelayed(this, 2_000L)
+            }
+        }
+    }
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
@@ -224,9 +236,17 @@ class MainActivity : Activity() {
         super.onResume()
         if (::compatibility.isInitialized) refreshCompatibility()
         if (::systemAccess.isInitialized) refreshShizukuStatus()
-        if (::monitorIndicator.isInitialized) refreshFeatureIndicators()
+        if (::monitorIndicator.isInitialized) {
+            refreshFeatureIndicators()
+            statusHandler.removeCallbacks(statusRefreshRunnable)
+            statusHandler.post(statusRefreshRunnable)
+        }
     }
 
+    override fun onPause() {
+        statusHandler.removeCallbacks(statusRefreshRunnable)
+        super.onPause()
+    }
 
     private fun showPortalRecorderMenu() {
         val steps = portalWorkflowStore.loadSteps()
@@ -384,8 +404,41 @@ class MainActivity : Activity() {
         setIndicator(replayIndicator, replayOn, "Captive portal auto-replay", when { replayOn -> "enabled • $steps saved interactions"; steps > 0 -> "off • $steps interactions saved"; else -> "not configured" })
         val batteryOn = Android14Workarounds.batteryOptimizationIgnored(this)
         setIndicator(batteryIndicator, batteryOn, "Background survival", if (batteryOn) "battery exemption active" else "battery optimisation may restrict background work")
-        val shizukuOn = try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
-        setIndicator(shizukuIndicator, shizukuOn, "Advanced system access", if (shizukuOn) "Shizuku authorised" else "not connected / not authorised")
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val appInstalled = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) { false }
+        val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
+        val permissionGranted = binderReady && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val bridgeLoading = prefs.getBoolean("user_service_loading", false)
+        val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
+        val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
+        val dataControllerActive = monitorRunning && bridgeBound && policyConfirmed
+        shizukuIndicator.text = buildString {
+            append(if (appInstalled) "✓" else "✕").append(" Shizuku app installed\n")
+            append(if (binderReady) "✓" else "✕").append(" Shizuku service running\n")
+            append(if (permissionGranted) "✓" else "✕").append(" Maino permission granted\n")
+            append(when {
+                bridgeBound -> "✓ UserService loaded and connected"
+                bridgeLoading -> "◷ UserService loading…"
+                else -> "✕ UserService: $bridgeState"
+            }).append("\n")
+            append(if (monitorRunning) "✓" else "✕").append(" Network monitor running\n")
+            append(if (dataControllerActive) "✓" else "✕")
+                .append(" Mobile-data automation: ")
+                .append(if (dataControllerActive) "ARMED" else "NOT ACTIVE")
+                .append("\nLast confirmed mobile-data state: ")
+                .append(if (policyConfirmed) policy else "NOT CONFIRMED")
+        }
+        shizukuIndicator.setTextColor(
+            if (dataControllerActive && binderReady && permissionGranted) 0xFF16834A.toInt()
+            else 0xFF9A6500.toInt()
+        )
     }
 
     private fun setIndicator(view: TextView, active: Boolean, label: String, detail: String) {
@@ -403,17 +456,32 @@ class MainActivity : Activity() {
     }
 
     private fun refreshShizukuStatus() {
+        val installed = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) { false }
         val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
-        if (!binderReady) {
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku service not running. Pair/start Shizuku through Wireless debugging."
-            return
-        }
-        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
-        val uid = try { Shizuku.getUid() } catch (_: Exception) { -1 }
-        systemAccess.text = if (granted) {
-            "ADVANCED SYSTEM ACCESS\n✓ Shizuku connected • UID $uid • permission granted\nSupported privileged actions can now be enabled."
-        } else {
-            "ADVANCED SYSTEM ACCESS\nShizuku connected • permission not yet granted\nTap setup and authorise Maino WiFi Pilot."
+        val granted = binderReady && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+        val uid = if (binderReady) try { Shizuku.getUid() } catch (_: Exception) { -1 } else -1
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val confirmed = prefs.getBoolean("mobile_data_confirmed", false)
+        systemAccess.text = buildString {
+            append("ADVANCED SYSTEM ACCESS\n")
+            append(if (installed) "✓" else "✕").append(" Shizuku app: ")
+                .append(if (installed) "installed" else "NOT INSTALLED").append("\n")
+            append(if (binderReady) "✓" else "✕").append(" Shizuku daemon: ")
+                .append(if (binderReady) "running" else "NOT RUNNING").append("\n")
+            append(if (granted) "✓" else "✕").append(" Maino permission: ")
+                .append(if (granted) "granted" else "NOT GRANTED").append("\n")
+            append(if (bridgeBound) "✓" else "◷").append(" Privileged UserService: ")
+                .append(if (bridgeBound) "LOADED • UID $uid" else bridgeState).append("\n")
+            append(if (confirmed) "✓" else "✕").append(" Mobile-data command read-back: ")
+                .append(if (confirmed) policy else "NOT CONFIRMED")
         }
     }
 
