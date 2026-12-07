@@ -38,6 +38,30 @@ class WifiLinkHistoryTest {
         assertEquals(listOf(sample(1_000L, -70), sample(2_000L, -50)), result)
     }
 
+    @Test fun appendPrunesSamplesOlderThanRolling24HourWindow() {
+        val now = 200_000_000L
+        val stale = sample(now - WifiLinkHistory.MAX_AGE_MS - 1L, -80)
+        val boundary = sample(now - WifiLinkHistory.MAX_AGE_MS, -75)
+        val recent = sample(now, -55)
+        val result = WifiLinkHistory.append(listOf(stale, boundary), recent)
+        assertEquals(listOf(boundary, recent), result)
+    }
+
+    @Test fun appendKeepsRecentHistoryWhenWallClockMovesBackwards() {
+        val result = WifiLinkHistory.append(
+            listOf(sample(50_000L, -60), sample(51_000L, -61)),
+            sample(45_000L, -62)
+        )
+        assertEquals(listOf(sample(45_000L, -62), sample(50_000L, -60), sample(51_000L, -61)), result)
+    }
+
+    @Test fun appendStillEnforcesHardSampleLimit() {
+        val samples = (1L..300L).map { sample(it * 60_000L, -60) }
+        val result = WifiLinkHistory.append(samples.dropLast(1), samples.last())
+        assertEquals(WifiLinkHistory.MAX_SAMPLES, result.size)
+        assertEquals(13L * 60_000L, result.first().timestampMs)
+    }
+
     @Test fun validatedInternetScoresHigherThanUnvalidatedWifiAtSameSignal() {
         val good = WifiLinkHistory.analyse(listOf(sample(1_000L, -55)))!!
         val failed = WifiLinkHistory.analyse(listOf(sample(1_000L, -55, SmartConnectivityPolicy.WifiState.NO_INTERNET)))!!
