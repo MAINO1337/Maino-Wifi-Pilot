@@ -70,13 +70,23 @@ class WifiLinkHistoryTest {
         assertEquals(100, failed.unvalidatedPercent)
     }
 
-    @Test fun weakSignalPercentageUsesConnectedSamplesOnly() {
+    @Test fun weakSignalPercentageUsesMeasurableConnectedSamplesOnly() {
         val summary = WifiLinkHistory.analyse(listOf(
             sample(1_000L, -85),
             sample(2_000L, -55),
-            sample(3_000L, -127, SmartConnectivityPolicy.WifiState.DISCONNECTED)
+            sample(3_000L, -127),
+            sample(4_000L, -127, SmartConnectivityPolicy.WifiState.DISCONNECTED)
         ))!!
         assertEquals(50, summary.weakSignalPercent)
+    }
+
+    @Test fun weakSignalPercentageIsZeroWhenNoConnectedRssiIsMeasurable() {
+        val summary = WifiLinkHistory.analyse(listOf(
+            sample(1_000L, -127),
+            sample(2_000L, -127, SmartConnectivityPolicy.WifiState.NO_INTERNET),
+            sample(3_000L, -127, SmartConnectivityPolicy.WifiState.DISCONNECTED)
+        ))!!
+        assertEquals(0, summary.weakSignalPercent)
     }
 
     @Test fun detectsImprovingAndDegradingTrends() {
