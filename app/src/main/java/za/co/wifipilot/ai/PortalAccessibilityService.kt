@@ -105,7 +105,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 eventPackage == packageName
 
             if (store.recordingArmed && sameWifi && recordingPackage == null &&
-                (likelyPortal || (captivePortalNetwork && !systemUiPackage)) &&
+                !systemUiPackage && (likelyPortal || captivePortalNetwork) &&
                 eventPackage.isNotBlank()) {
                 recordingPackage = eventPackage
                 recordedSteps.clear()
