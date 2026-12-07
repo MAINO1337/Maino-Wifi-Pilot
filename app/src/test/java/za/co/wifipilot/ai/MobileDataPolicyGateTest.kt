@@ -94,4 +94,34 @@ class MobileDataPolicyGateTest {
             )
         )
     }
+
+    @Test fun completedEnableResultIsRejectedIfWifiRecoversDuringCommand() {
+        assertFalse(
+            MobileDataPolicyGate.shouldAcceptResult(
+                requestedWifiValidated = false,
+                currentWifiState = SmartConnectivityPolicy.WifiState.INTERNET_OK,
+                fallbackDue = true
+            )
+        )
+    }
+
+    @Test fun completedDisableResultIsRejectedIfWifiIsLostDuringCommand() {
+        assertFalse(
+            MobileDataPolicyGate.shouldAcceptResult(
+                requestedWifiValidated = true,
+                currentWifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED,
+                fallbackDue = false
+            )
+        )
+    }
+
+    @Test fun completedResultIsAcceptedOnlyWhileItsPolicyRemainsCurrent() {
+        assertTrue(
+            MobileDataPolicyGate.shouldAcceptResult(
+                requestedWifiValidated = false,
+                currentWifiState = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL,
+                fallbackDue = true
+            )
+        )
+    }
 }

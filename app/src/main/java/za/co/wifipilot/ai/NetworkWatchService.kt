@@ -390,32 +390,55 @@ class NetworkWatchService : Service() {
                 )
                 if (stillValid) {
                     val report = service.applyMobileDataPolicy(wifiValidated)
-                    val confirmed = report.contains("setting_readback=MATCH")
-                    getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
-                        .putString("mobile_data_policy", if (confirmed) {
-                            if (wifiValidated) "OFF" else "ON"
-                        } else "UNCONFIRMED")
-                        .putBoolean("mobile_data_confirmed", confirmed)
-                        .putString("mobile_data_report", report.take(700))
-                        .apply()
-                    if (confirmed) {
-                        lastPolicyState = wifiValidated
-                        retryWifiValidated = null
-                        mainHandler.removeCallbacks(policyRetryRunnable)
-                    } else {
-                        // Do not treat an unconfirmed command as applied. Retry
-                        // while the requested network state remains current.
-                        retryWifiValidated = wifiValidated
-                        mainHandler.removeCallbacks(policyRetryRunnable)
-                        mainHandler.postDelayed(policyRetryRunnable, POLICY_RETRY_MS)
-                    }
-                    getSystemService(NotificationManager::class.java).notify(
-                        NOTIFICATION_ID,
-                        buildNotification(
-                            if (confirmed) "Mobile data policy applied • setting read-back matched"
-                            else "Mobile data policy attempted • device did not confirm the setting"
+                    // The network may change while the privileged IPC is executing.
+                    // Re-check before accepting its read-back as the current policy.
+                    val stillCurrentAfterCommand = isSmartMobileDataEnabled() &&
+                        MobileDataPolicyGate.shouldAcceptResult(
+                            requestedWifiValidated = wifiValidated,
+                            currentWifiState = wifiState,
+                            fallbackDue = linkGuard.mobileDataFallbackDue
                         )
-                    )
+                    if (stillCurrentAfterCommand) {
+                        val confirmed = report.contains("setting_readback=MATCH")
+                        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                            .putString("mobile_data_policy", if (confirmed) {
+                                if (wifiValidated) "OFF" else "ON"
+                            } else "UNCONFIRMED")
+                            .putBoolean("mobile_data_confirmed", confirmed)
+                            .putString("mobile_data_report", report.take(700))
+                            .apply()
+                        if (confirmed) {
+                            lastPolicyState = wifiValidated
+                            retryWifiValidated = null
+                            mainHandler.removeCallbacks(policyRetryRunnable)
+                        } else {
+                            // Do not treat an unconfirmed command as applied. Retry
+                            // while the requested network state remains current.
+                            retryWifiValidated = wifiValidated
+                            mainHandler.removeCallbacks(policyRetryRunnable)
+                            mainHandler.postDelayed(policyRetryRunnable, POLICY_RETRY_MS)
+                        }
+                        getSystemService(NotificationManager::class.java).notify(
+                            NOTIFICATION_ID,
+                            buildNotification(
+                                if (confirmed) "Mobile data policy applied • setting read-back matched"
+                                else "Mobile data policy attempted • device did not confirm the setting"
+                            )
+                        )
+                    } else {
+                        // The command may have executed, but its requested state became
+                        // obsolete during IPC. Do not publish a stale confirmation;
+                        // the finally block immediately reconciles against live Wi-Fi.
+                        lastPolicyState = null
+                        retryWifiValidated = null
+                        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                            .putString("mobile_data_target", "UNKNOWN")
+                            .putString("mobile_data_policy", "SUPERSEDED")
+                            .putBoolean("mobile_data_confirmed", false)
+                            .putString("mobile_data_report", "STALE_RESULT_AFTER_COMMAND:${report.take(600)}")
+                            .apply()
+                        publishRuntimeStatus("POLICY_RESULT_SUPERSEDED")
+                    }
                 } else {
                     // A network transition or user toggle superseded this queued
                     // request. Never leave the UI reporting PENDING for a command
