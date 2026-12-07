@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
     private lateinit var smartMobileDataToggle: Button
+    private var pendingSmartMobileDataPermission = false
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
     private lateinit var accessibilityIndicator: TextView
@@ -150,8 +151,12 @@ class MainActivity : Activity() {
                 if (isMonitorRunning()) stopMonitor()
                 else if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingSmartMobileDataPermission = true
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-                } else startMonitor()
+                } else {
+                    pendingSmartMobileDataPermission = false
+                    startMonitor()
+                }
             }
         }
         monitorToggleButton = start
@@ -664,13 +669,21 @@ class MainActivity : Activity() {
     }
 
     private fun stopMonitor() {
-        getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val smartMobileDataWasEnabled = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        prefs.edit()
             .putBoolean("monitor_enabled", false)
             .putBoolean("monitor_restore_pending", false)
+            .putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
             .apply()
         stopService(Intent(this, NetworkWatchService::class.java))
-        status.text = "● Smart Stay Alive stopped\nMonitoring is off. Other configured features remain available."
+        status.text = if (smartMobileDataWasEnabled) {
+            "● Smart Stay Alive stopped\nSmart Mobile Data automation was also disabled."
+        } else {
+            "● Smart Stay Alive stopped\nMonitoring is off. Other configured features remain available."
+        }
         refreshFeatureIndicators()
+        refreshShizukuStatus()
     }
 
     private fun startMonitor() {
@@ -694,7 +707,17 @@ class MainActivity : Activity() {
         } else if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
-            Toast.makeText(this, "Allow notifications to see persistent monitoring status.", Toast.LENGTH_LONG).show()
+            if (pendingSmartMobileDataPermission) {
+                pendingSmartMobileDataPermission = false
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+                    .apply()
+                Toast.makeText(this, "Smart Mobile Data remains OFF because monitoring notifications were not allowed.", Toast.LENGTH_LONG).show()
+                refreshFeatureIndicators()
+                refreshShizukuStatus()
+            } else {
+                Toast.makeText(this, "Allow notifications to see persistent monitoring status.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
