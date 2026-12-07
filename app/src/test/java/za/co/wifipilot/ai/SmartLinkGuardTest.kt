@@ -37,6 +37,24 @@ class SmartLinkGuardTest {
         assertFalse(guard.mobileDataFallbackDue)
     }
 
+    @Test fun deadlineSaturatesInsteadOfOverflowingNearLongMaximum() {
+        val nearMaximum = SmartLinkGuard(15L)
+        assertEquals(
+            SmartLinkGuard.Action.WAIT,
+            nearMaximum.update(
+                SmartConnectivityPolicy.WifiState.DISCONNECTED,
+                Long.MAX_VALUE - 5L
+            )
+        )
+        assertEquals(
+            SmartLinkGuard.Action.ENABLE_MOBILE_DATA,
+            nearMaximum.update(
+                SmartConnectivityPolicy.WifiState.DISCONNECTED,
+                Long.MAX_VALUE
+            )
+        )
+    }
+
     @Test fun zeroGracePeriodFallsBackImmediately() {
         val immediate = SmartLinkGuard(0L)
         assertEquals(SmartLinkGuard.Action.ENABLE_MOBILE_DATA, immediate.update(SmartConnectivityPolicy.WifiState.DISCONNECTED, 0L))
