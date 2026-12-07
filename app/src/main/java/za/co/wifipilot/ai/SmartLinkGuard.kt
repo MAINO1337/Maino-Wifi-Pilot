@@ -26,7 +26,7 @@ internal class SmartLinkGuard(private val gracePeriodMs: Long = 15_000L) {
         if (mobileDataFallbackDue) return Action.KEEP_CURRENT
 
         if (fallbackDeadlineMs == null) {
-            fallbackDeadlineMs = nowMs + gracePeriodMs
+            fallbackDeadlineMs = if (nowMs > Long.MAX_VALUE - gracePeriodMs) Long.MAX_VALUE else nowMs + gracePeriodMs
         }
 
         if (nowMs >= (fallbackDeadlineMs ?: Long.MAX_VALUE)) {
