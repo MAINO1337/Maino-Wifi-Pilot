@@ -44,7 +44,9 @@ internal object PortalWorkflowCodec {
         .filter { it.isNotBlank() }
         .take(MAX_STEPS)
         .mapNotNull { line ->
-            val fields = line.split("|")
+            // A positive limit preserves trailing empty selector fields in legacy rows
+            // such as "0|||" and in newly encoded rows with empty metadata.
+            val fields = line.split("|", ignoreCase = false, limit = 12)
             if (fields.size !in setOf(4, 5, 6, 12)) return@mapNotNull null
             val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
             if (delay < 0L) return@mapNotNull null
