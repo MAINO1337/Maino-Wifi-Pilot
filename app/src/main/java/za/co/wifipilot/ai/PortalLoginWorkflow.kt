@@ -10,7 +10,13 @@ internal data class PortalClickStep(
     val text: String,
     val className: String,
     val xNorm: Float = -1f,
-    val yNorm: Float = -1f
+    val yNorm: Float = -1f,
+    val xPx: Int = -1,
+    val yPx: Int = -1,
+    val screenWidthPx: Int = -1,
+    val screenHeightPx: Int = -1,
+    val displayRotation: Int = -1,
+    val coordinateSource: String = "bounds"
 )
 
 internal object PortalWorkflowCodec {
@@ -24,7 +30,13 @@ internal object PortalWorkflowCodec {
             encodeField(step.text),
             encodeField(step.className),
             step.xNorm.toString(),
-            step.yNorm.toString()
+            step.yNorm.toString(),
+            step.xPx.toString(),
+            step.yPx.toString(),
+            step.screenWidthPx.toString(),
+            step.screenHeightPx.toString(),
+            step.displayRotation.toString(),
+            step.coordinateSource
         ).joinToString("|")
     }
 
@@ -33,7 +45,7 @@ internal object PortalWorkflowCodec {
         .take(MAX_STEPS)
         .mapNotNull { line ->
             val fields = line.split("|")
-            if (fields.size !in 4..6) return@mapNotNull null
+            if (fields.size !in setOf(4, 5, 6, 12)) return@mapNotNull null
             val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
             if (delay < 0L) return@mapNotNull null
             try {
@@ -43,7 +55,13 @@ internal object PortalWorkflowCodec {
                     text = decodeField(fields[2]),
                     className = decodeField(fields[3]),
                     xNorm = fields.getOrNull(4)?.toFloatOrNull() ?: -1f,
-                    yNorm = fields.getOrNull(5)?.toFloatOrNull() ?: -1f
+                    yNorm = fields.getOrNull(5)?.toFloatOrNull() ?: -1f,
+                    xPx = fields.getOrNull(6)?.toIntOrNull() ?: -1,
+                    yPx = fields.getOrNull(7)?.toIntOrNull() ?: -1,
+                    screenWidthPx = fields.getOrNull(8)?.toIntOrNull() ?: -1,
+                    screenHeightPx = fields.getOrNull(9)?.toIntOrNull() ?: -1,
+                    displayRotation = fields.getOrNull(10)?.toIntOrNull() ?: -1,
+                    coordinateSource = fields.getOrNull(11) ?: "bounds"
                 )
             } catch (_: IllegalArgumentException) {
                 null
