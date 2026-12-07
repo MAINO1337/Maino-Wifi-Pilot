@@ -45,9 +45,29 @@ class AdaptiveRecoveryEngineTest {
             AdaptiveRecoveryEngine.assess(input(rssi = -50)).action)
     }
 
-    @Test fun unknownSignalDoesNotPretendSignalIsStrong() {
-        assertEquals(AdaptiveRecoveryEngine.Action.IMPROVE_ACCESS_POINT_PROXIMITY,
+    @Test fun unknownSignalDoesNotPretendSignalIsWeakOrStrong() {
+        assertEquals(AdaptiveRecoveryEngine.Action.WAIT_FOR_VALIDATION,
             AdaptiveRecoveryEngine.assess(input(rssi = -127)).action)
+    }
+
+    @Test fun invalidPositiveRssiWaitsForTelemetry() {
+        assertEquals(AdaptiveRecoveryEngine.Action.WAIT_FOR_VALIDATION,
+            AdaptiveRecoveryEngine.assess(input(rssi = 5)).action)
+    }
+
+    @Test fun invalidZeroRssiWaitsForTelemetry() {
+        assertEquals(AdaptiveRecoveryEngine.Action.WAIT_FOR_VALIDATION,
+            AdaptiveRecoveryEngine.assess(input(rssi = 0)).action)
+    }
+
+    @Test fun validWeakSignalStillSuggestsMovingCloser() {
+        assertEquals(AdaptiveRecoveryEngine.Action.IMPROVE_ACCESS_POINT_PROXIMITY,
+            AdaptiveRecoveryEngine.assess(input(rssi = -90)).action)
+    }
+
+    @Test fun validStrongSignalStillSuggestsCheckingRouter() {
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_ROUTER_OR_UPSTREAM,
+            AdaptiveRecoveryEngine.assess(input(rssi = -65)).action)
     }
 
     @Test fun signalBoundaryMinus79UsesRouterAdvice() {
