@@ -314,9 +314,11 @@ class PortalAccessibilityService : AccessibilityService() {
             val clickable = target.isClickable || source.isClickable || target === source
             // Chromium/WebView may expose an actionable node without a useful
             // label or Android resource ID. Preserve its normalized tap point.
-            if (label.isBlank() && viewId.isBlank() && !clickable) return
-            if (bounds.isEmpty || bounds.centerX() !in 0 until resources.displayMetrics.widthPixels ||
-                bounds.centerY() !in 0 until resources.displayMetrics.heightPixels) return
+            if (label.isBlank() && viewId.isBlank() && !clickable && physicalTap == null) return
+            val boundsValid = !bounds.isEmpty &&
+                bounds.centerX() in 0 until resources.displayMetrics.widthPixels &&
+                bounds.centerY() in 0 until resources.displayMetrics.heightPixels
+            if (!boundsValid && physicalTap == null) return
 
             val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
             val delay = if (lastRecordedClickAt == 0L) 0L else (now - lastRecordedClickAt).coerceIn(0L, 30_000L)
@@ -523,7 +525,8 @@ class PortalAccessibilityService : AccessibilityService() {
         // selectors. Their recorded screen position is therefore the primary
         // replay target; selectors remain the fallback for native controls.
         if (step.xNorm in 0f..1f && step.yNorm in 0f..1f &&
-            (step.className.contains("WebView", true) ||
+            (step.coordinateSource == "touch" ||
+                step.className.contains("WebView", true) ||
                 step.text.equals("WebView control", true) ||
                 step.viewId.isBlank())) {
             if (dispatchRecordedTap(step)) return true
