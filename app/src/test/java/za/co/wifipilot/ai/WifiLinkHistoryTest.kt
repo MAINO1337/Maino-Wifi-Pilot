@@ -55,6 +55,21 @@ class WifiLinkHistoryTest {
         assertEquals(listOf(sample(45_000L, -62), sample(50_000L, -60), sample(51_000L, -61)), result)
     }
 
+    @Test fun appendDropsCorruptFarFutureTimestampWithoutLosingValidHistory() {
+        val now = 10_000_000L
+        val valid = sample(now - 60_000L, -65)
+        val corruptFuture = sample(now + WifiLinkHistory.MAX_FUTURE_SKEW_MS + 1L, -20)
+        val result = WifiLinkHistory.append(listOf(valid, corruptFuture), sample(now, -60))
+        assertEquals(listOf(valid, sample(now, -60)), result)
+    }
+
+    @Test fun appendPreservesSmallFutureSkewDuringClockRollback() {
+        val now = 10_000_000L
+        val slightlyFuture = sample(now + 60_000L, -65)
+        val result = WifiLinkHistory.append(listOf(slightlyFuture), sample(now, -60))
+        assertEquals(listOf(sample(now, -60), slightlyFuture), result)
+    }
+
     @Test fun appendStillEnforcesHardSampleLimit() {
         val samples = (1L..300L).map { sample(it * 60_000L, -60) }
         val result = WifiLinkHistory.append(samples.dropLast(1), samples.last())
