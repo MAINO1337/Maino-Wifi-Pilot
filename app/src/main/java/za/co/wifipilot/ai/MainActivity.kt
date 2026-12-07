@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.ScrollView
 import android.provider.Settings
 import android.text.TextUtils
@@ -88,7 +89,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            addView(content, ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT))
+            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val root = content
         val heading = TextView(this).apply {
@@ -339,7 +340,7 @@ class MainActivity : Activity() {
         setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
         val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
         val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
-        val accessibilityOn = !TextUtils.isEmpty(enabled) && enabled.split(":").any { it.equals(serviceName, true) }
+        val accessibilityOn = enabled?.split(":")?.any { it.equals(serviceName, true) } == true
         setIndicator(accessibilityIndicator, accessibilityOn, "Portal accessibility", if (accessibilityOn) "service enabled" else "not enabled")
         val steps = portalWorkflowStore.loadSteps().size
         val replayOn = portalWorkflowStore.autoReplayEnabled && steps > 0
