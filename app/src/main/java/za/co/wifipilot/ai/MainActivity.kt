@@ -272,12 +272,31 @@ class MainActivity : Activity() {
     }
 
     private fun requestPortalRecordingPermission() {
+        if (!isPortalAccessibilityEnabled()) {
+            AlertDialog.Builder(this)
+                .setTitle("Enable portal recorder access")
+                .setMessage("Maino needs its Accessibility Service enabled to display the floating recorder and observe portal button presses. No recording can happen until Android enables this service.")
+                .setPositiveButton("Open Accessibility settings") { _, _ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQUEST_PORTAL_LOCATION)
             return
         }
         beginPortalRecording()
+    }
+
+    private fun isPortalAccessibilityEnabled(): Boolean {
+        val enabled = try {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        } catch (_: Exception) { null }
+        val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+        return enabled?.split(":")?.any { it.equals(serviceName, ignoreCase = true) } == true
     }
 
     private fun beginPortalRecording() {
