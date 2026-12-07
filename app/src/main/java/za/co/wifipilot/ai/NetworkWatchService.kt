@@ -416,6 +416,18 @@ class NetworkWatchService : Service() {
                             else "Mobile data policy attempted • device did not confirm the setting"
                         )
                     )
+                } else {
+                    // A network transition or user toggle superseded this queued
+                    // request. Never leave the UI reporting PENDING for a command
+                    // deliberately discarded before reaching the privileged bridge.
+                    getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                        .putString("mobile_data_target", "UNKNOWN")
+                        .putString("mobile_data_policy", "SUPERSEDED")
+                        .putBoolean("mobile_data_confirmed", false)
+                        .putString("mobile_data_report", "STALE_REQUEST_DISCARDED")
+                        .apply()
+                    retryWifiValidated = null
+                    publishRuntimeStatus("POLICY_REQUEST_SUPERSEDED")
                 }
             } catch (t: Throwable) {
                 // Do not leave the UI showing an endless PENDING state when
