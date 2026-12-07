@@ -64,9 +64,15 @@ internal object WifiLinkHistory {
         val ordered = samples.sortedBy { it.timestampMs }.takeLast(MAX_SAMPLES)
         val scores = ordered.map(::sampleScore)
         val average = scores.average().toInt().coerceIn(0, 100)
-        val connected = ordered.filter { it.state != SmartConnectivityPolicy.WifiState.DISCONNECTED }
-        val weakPercent = if (connected.isEmpty()) 0 else
-            connected.count { it.rssiDbm in -100..-80 } * 100 / connected.size
+        // Unknown RSSI (-127) is not evidence of either a weak or a strong
+        // signal. Exclude it from the weak-signal denominator instead of
+        // allowing unavailable readings to dilute the percentage.
+        val measurableConnected = ordered.filter {
+            it.state != SmartConnectivityPolicy.WifiState.DISCONNECTED &&
+                it.rssiDbm in -100..-1
+        }
+        val weakPercent = if (measurableConnected.isEmpty()) 0 else
+            measurableConnected.count { it.rssiDbm in -100..-80 } * 100 / measurableConnected.size
         val unvalidatedPercent = ordered.count {
             it.state != SmartConnectivityPolicy.WifiState.INTERNET_OK
         } * 100 / ordered.size
