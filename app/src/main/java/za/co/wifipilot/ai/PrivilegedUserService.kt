@@ -2,6 +2,7 @@ package za.co.wifipilot.ai
 
 import android.os.Process
 import android.system.Os
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs inside Shizuku's UserService process under the granted shell/root identity.
@@ -30,7 +31,7 @@ class PrivilegedUserService : IUserService.Stub() {
         val settingWrite = runCommand("/system/bin/settings", "put", "global", "mobile_data", expected)
         val command = runCommand("/system/bin/svc", "data", action)
         val setting = runCommand("/system/bin/settings", "get", "global", "mobile_data")
-        val verified = setting.trim() == expected
+        val verified = MobileDataCommandVerifier.isConfirmed(expected, settingWrite, command, setting)
         return buildString {
             append("uid=").append(uid)
             append("; requested_mobile_data=").append(if (shouldEnable) "ON" else "OFF")
@@ -44,11 +45,22 @@ class PrivilegedUserService : IUserService.Stub() {
 
     private fun runCommand(vararg args: String): String = try {
         val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-        val exit = process.waitFor()
+        val finished = process.waitFor(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            process.destroy()
+            if (!process.waitFor(250, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+            return "ERROR:TimeoutException:command exceeded ${COMMAND_TIMEOUT_MS}ms"
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText().take(MAX_COMMAND_OUTPUT_CHARS).trim() }
+        val exit = process.exitValue()
         if (exit == 0) output else "exit=$exit $output"
     } catch (t: Throwable) {
         "ERROR:${t.javaClass.simpleName}:${t.message ?: "command failed"}"
+    }
+
+    companion object {
+        private const val COMMAND_TIMEOUT_MS = 5_000L
+        private const val MAX_COMMAND_OUTPUT_CHARS = 1_000
     }
 
     override fun destroy() { System.exit(0) }
