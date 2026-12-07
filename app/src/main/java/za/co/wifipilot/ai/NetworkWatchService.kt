@@ -354,16 +354,27 @@ class NetworkWatchService : Service() {
     private fun applyMobileDataPolicy(wifiValidated: Boolean) {
         if (!isSmartMobileDataEnabled()) return
         val service = privilegedService ?: return
+        // Check the in-flight / already-applied state before publishing PENDING.
+        // Otherwise a duplicate callback can overwrite a valid confirmed status
+        // with PENDING and then return without scheduling another command.
+        synchronized(this) {
+            if (policyQueued) return
+            if (lastPolicyState == wifiValidated) {
+                getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("mobile_data_target", if (wifiValidated) "OFF" else "ON")
+                    .putString("mobile_data_policy", if (wifiValidated) "OFF" else "ON")
+                    .putBoolean("mobile_data_confirmed", true)
+                    .apply()
+                return
+            }
+            policyQueued = true
+        }
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putString("mobile_data_target", if (wifiValidated) "OFF" else "ON")
             .putString("mobile_data_policy", "PENDING")
             .putBoolean("mobile_data_confirmed", false)
             .apply()
         publishRuntimeStatus()
-        synchronized(this) {
-            if (lastPolicyState == wifiValidated || policyQueued) return
-            policyQueued = true
-        }
         policyExecutor.execute {
             try {
                 // Network callbacks can change state while a command is queued.
