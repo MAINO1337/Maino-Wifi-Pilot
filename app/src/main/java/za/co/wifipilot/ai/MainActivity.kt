@@ -544,8 +544,12 @@ class MainActivity : Activity() {
             if (!isMonitorRunning()) {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingSmartMobileDataPermission = true
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-                } else startMonitor()
+                } else {
+                    pendingSmartMobileDataPermission = false
+                    startMonitor()
+                }
             } else {
                 startService(Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_SMART_MOBILE_DATA_CHANGED))
             }
@@ -705,6 +709,7 @@ class MainActivity : Activity() {
         } else if (requestCode == REQUEST_PORTAL_LOCATION) {
             Toast.makeText(this, "Location permission is required to bind the workflow to the current Wi-Fi SSID.", Toast.LENGTH_LONG).show()
         } else if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            pendingSmartMobileDataPermission = false
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
             if (pendingSmartMobileDataPermission) {
