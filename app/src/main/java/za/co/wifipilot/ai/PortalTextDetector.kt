@@ -1,17 +1,26 @@
 package za.co.wifipilot.ai
 
-/** Conservative text-only heuristic; it does not interact with page controls. */
+/** Text heuristic for common captive-portal and guest-access pages. */
 internal object PortalTextDetector {
     private val markers = listOf(
         "sign in to network",
         "captive portal",
         "log in to",
         "terms and conditions",
-        "connect to wi-fi"
+        "connect to wi-fi",
+        "i'm just visiting",
+        "i am just visiting",
+        "visitor access",
+        "guest access",
+        "accept and connect",
+        "sign in required",
+        "you must sign in",
+        "connect to the internet",
+        "internet access is restricted"
     )
 
     fun isLikelyPortal(visibleText: String): Boolean {
-        val normalized = visibleText.lowercase()
+        val normalized = visibleText.lowercase().replace(Regex("\\s+"), " ")
         return markers.any(normalized::contains)
     }
 }
