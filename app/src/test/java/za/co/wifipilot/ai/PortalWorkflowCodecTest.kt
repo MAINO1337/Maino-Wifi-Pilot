@@ -24,7 +24,7 @@ class PortalWorkflowCodecTest {
 
     @Test fun readsLegacyFourAndSixFieldWorkflows() {
         val legacyFour = "0|||"
-        val legacySix = "0|||0.25|0.75"
+        val legacySix = "0||||0.25|0.75"
         assertEquals(1, PortalWorkflowCodec.decode(legacyFour).size)
         val decoded = PortalWorkflowCodec.decode(legacySix).single()
         assertEquals(0.25f, decoded.xNorm)
