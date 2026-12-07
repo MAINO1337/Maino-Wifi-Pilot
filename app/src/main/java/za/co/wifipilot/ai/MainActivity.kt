@@ -417,6 +417,7 @@ class MainActivity : Activity() {
         val bridgeLoading = prefs.getBoolean("user_service_loading", false)
         val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
         val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val policyTarget = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
         val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
         val dataControllerActive = monitorRunning && bridgeBound && policyConfirmed
         shizukuIndicator.text = buildString {
@@ -432,8 +433,9 @@ class MainActivity : Activity() {
             append(if (dataControllerActive) "✓" else "✕")
                 .append(" Mobile-data automation: ")
                 .append(if (dataControllerActive) "ARMED" else "NOT ACTIVE")
-                .append("\nLast confirmed mobile-data state: ")
-                .append(if (policyConfirmed) policy else "NOT CONFIRMED")
+                .append("\nMobile-data target: ").append(policyTarget)
+                .append("\nSwitch read-back: ")
+                .append(if (policyConfirmed) policy else "PENDING / NOT CONFIRMED")
         }
         shizukuIndicator.setTextColor(
             if (dataControllerActive && binderReady && permissionGranted) 0xFF16834A.toInt()
@@ -469,6 +471,7 @@ class MainActivity : Activity() {
         val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
         val bridgeBound = prefs.getBoolean("user_service_bound", false)
         val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val target = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
         val confirmed = prefs.getBoolean("mobile_data_confirmed", false)
         systemAccess.text = buildString {
             append("ADVANCED SYSTEM ACCESS\n")
@@ -480,8 +483,9 @@ class MainActivity : Activity() {
                 .append(if (granted) "granted" else "NOT GRANTED").append("\n")
             append(if (bridgeBound) "✓" else "◷").append(" Privileged UserService: ")
                 .append(if (bridgeBound) "LOADED • UID $uid" else bridgeState).append("\n")
-            append(if (confirmed) "✓" else "✕").append(" Mobile-data command read-back: ")
-                .append(if (confirmed) policy else "NOT CONFIRMED")
+            append("Mobile-data target: ").append(target).append("\n")
+            append(if (confirmed) "✓" else "◷").append(" Mobile-data switch read-back: ")
+                .append(if (confirmed) policy else "PENDING / NOT CONFIRMED")
         }
     }
 
