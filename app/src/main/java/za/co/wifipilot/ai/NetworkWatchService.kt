@@ -379,6 +379,7 @@ class NetworkWatchService : Service() {
         mainHandler.removeCallbacks(dataFallbackRunnable)
         mainHandler.removeCallbacks(policyRetryRunnable)
         mainHandler.removeCallbacks(shizukuRetryRunnable)
+        mainHandler.removeCallbacks(shizukuRetryRunnable)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("monitor_running", false)
             .apply()
@@ -404,10 +405,11 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
-        private const val GRACE_PERIOD_MS = 15_000L\n        private const val SHIZUKU_RETRY_MS = 15_000L
+        private const val GRACE_PERIOD_MS = 15_000L
+        private const val SHIZUKU_RETRY_MS = 15_000L
         private const val POLICY_RETRY_MS = 3_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
-        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"\n        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
+        const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
     }
 }
