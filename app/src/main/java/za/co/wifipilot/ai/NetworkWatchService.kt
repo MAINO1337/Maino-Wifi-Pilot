@@ -413,10 +413,22 @@ class NetworkWatchService : Service() {
                         )
                     )
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                // Do not leave the UI showing an endless PENDING state when
+                // Binder/IPC fails. The Shizuku watchdog will reconnect and
+                // schedule a fresh policy attempt.
+                getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("mobile_data_policy", "UNCONFIRMED")
+                    .putBoolean("mobile_data_confirmed", false)
+                    .putString(
+                        "mobile_data_report",
+                        "IPC_ERROR:${t.javaClass.simpleName}:${t.message ?: "privileged command failed"}".take(700)
+                    )
+                    .apply()
                 privilegedService = null
                 privilegedBinding = false
                 lastPolicyState = null
+                publishRuntimeStatus("BRIDGE_CALL_FAILED")
             } finally {
                 synchronized(this) { policyQueued = false }
                 // Re-evaluate on the main thread after the in-flight command.
