@@ -52,6 +52,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Enable KVM or allow emulator software fallback
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM acceleration is available."
+          else
+            echo "KVM is unavailable; enabling Android Emulator TCG fallback."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
       - name: Run app smoke test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -61,12 +72,12 @@ jobs:
           profile: pixel_2
           force-avd-creation: true
           disable-animations: true
-          emulator-boot-timeout: 180
+          emulator-boot-timeout: 240
           cores: 2
           ram-size: 2048
           heap-size: 512
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: timeout --signal=TERM --kill-after=20s 6m gradle --no-daemon --console=plain --stacktrace connectedDebugAndroidTest
+          script: timeout --signal=TERM --kill-after=20s 4m gradle --no-daemon --console=plain --stacktrace connectedDebugAndroidTest
 
   build:
     name: Build and publish debug APK
