@@ -163,7 +163,7 @@ class PortalAccessibilityService : AccessibilityService() {
             if (store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 eventPackage == recordingPackage) {
-                recordClick(event)
+                recordClick(event, root)
             }
 
             val wifiValidated = isWifiValidated()
@@ -211,9 +211,33 @@ class PortalAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun recordClick(event: AccessibilityEvent) {
+    private fun findClickSourceFromEventText(
+        activeRoot: AccessibilityNodeInfo?,
+        event: AccessibilityEvent
+    ): AccessibilityNodeInfo? {
+        val root = activeRoot ?: return null
+        val labels = event.text.map { it.toString().trim() }.filter { it.isNotBlank() }.distinct()
+        for (label in labels) {
+            val matches = try {
+                root.findAccessibilityNodeInfosByText(label)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (matches.isNotEmpty()) {
+                val selected = matches.first()
+                matches.drop(1).forEach { try { it.recycle() } catch (_: Throwable) { } }
+                return selected
+            }
+        }
+        return null
+    }
+
+    private fun recordClick(event: AccessibilityEvent, activeRoot: AccessibilityNodeInfo?) {
         if (recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
-        val source = event.source ?: return
+        // Some WebView providers emit TYPE_VIEW_CLICKED without attaching a
+        // source node. Recover a labelled node from the current accessibility
+        // tree rather than silently throwing that interaction away.
+        val source = event.source ?: findClickSourceFromEventText(activeRoot, event) ?: return
         var target = source
         try {
             // WebViews and native layouts often expose the label on a child
