@@ -4,4 +4,5 @@ interface IUserService {
     void destroy() = 16777114;
     String getSystemStatus() = 1;
     String applyMobileDataPolicy(boolean wifiInternetValidated) = 2;
+    String setMobileDataEnabled(boolean enabled) = 3;
 }
