@@ -325,6 +325,10 @@ class NetworkWatchService : Service() {
         when (linkGuard.update(wifiState, now)) {
             SmartLinkGuard.Action.DISABLE_MOBILE_DATA -> {
                 mainHandler.removeCallbacks(dataFallbackRunnable)
+                // Preserve the scheduled retry after an unconfirmed OFF command.
+                // Repeated capability callbacks must not turn a 3-second retry
+                // into a tight loop of immediate privileged commands.
+                if (retryWifiValidated == true) return
                 mainHandler.removeCallbacks(policyRetryRunnable)
                 retryWifiValidated = null
                 applyMobileDataPolicy(true)
