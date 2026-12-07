@@ -31,6 +31,15 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Uses Shizuku UserService only while Smart Mobile Data is enabled and after the user separately starts Shizuku and grants permission.
 - The app reports whether the system setting read-back matched; actual per-SIM mobile-data state still requires physical-device verification.
 
+## Adaptive Recovery Engine
+
+- Classifies the current Wi-Fi state into a conservative next-step recommendation: captive-portal sign-in, checking Wi-Fi settings, improving access-point proximity, or checking the router/upstream connection.
+- Uses recent local validation history to escalate repeated failures and marks six or more consecutive failed samples as critical.
+- Applies a one-minute anti-repeat cooldown in its deterministic decision model.
+- Publishes the recommendation, severity, failure streak and cooldown state in the Live Link Intelligence panel.
+- Advisory only: it does not force disconnects, toggle Wi-Fi, launch captive-portal UI, or perform disruptive recovery actions. Android retains control of network association and selection.
+- The failure streak is based on stored five-minute history samples; it is not a real-time packet-loss counter.
+
 ## Current implementation
 
 - User-started foreground monitoring service.
