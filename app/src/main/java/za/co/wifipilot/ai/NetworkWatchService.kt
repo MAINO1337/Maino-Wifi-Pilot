@@ -36,6 +36,7 @@ class NetworkWatchService : Service() {
     @Volatile private var wifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED
     @Volatile private var privilegedService: IUserService? = null
     @Volatile private var privilegedBinding = false
+    @Volatile private var privilegedBindStartedAtMs = 0L
     @Volatile private var lastPolicyState: Boolean? = null
     @Volatile private var policyQueued = false
     private val policyExecutor = Executors.newSingleThreadExecutor()
@@ -55,7 +56,13 @@ class NetworkWatchService : Service() {
     // Recover the privileged bridge after a delayed Shizuku start or daemon restart.
     private val shizukuRetryRunnable = object : Runnable {
         override fun run() {
-            if (privilegedService == null) bindPrivilegedService()
+            if (privilegedService == null) {
+                if (privilegedBinding &&
+                    SystemClock.elapsedRealtime() - privilegedBindStartedAtMs >= SHIZUKU_BIND_TIMEOUT_MS) {
+                    privilegedBinding = false
+                }
+                bindPrivilegedService()
+            }
             mainHandler.postDelayed(this, SHIZUKU_RETRY_MS)
         }
     }
@@ -183,6 +190,7 @@ class NetworkWatchService : Service() {
             return
         }
         privilegedBinding = true
+        privilegedBindStartedAtMs = SystemClock.elapsedRealtime()
         try {
             Shizuku.bindUserService(userServiceArgs, userServiceConnection)
             publishRuntimeStatus("BRIDGE_LOADING")
@@ -407,6 +415,7 @@ class NetworkWatchService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
+        private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
