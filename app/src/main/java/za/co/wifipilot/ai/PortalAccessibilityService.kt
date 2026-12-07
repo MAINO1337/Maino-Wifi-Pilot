@@ -91,22 +91,31 @@ class PortalAccessibilityService : AccessibilityService() {
         if(!::store.isInitialized) return
         syncRecorderOverlay()
         if(event==null) return
-        val root=rootInActiveWindow ?: return
+        val root = rootInActiveWindow
         try {
-            val pageText = collectText(root)
+            // Some portal providers emit a valid click event even when Android
+            // temporarily withholds the active-window root. Never discard that click.
+            val pageText = root?.let(::collectText).orEmpty()
             val likelyPortal = PortalTextDetector.isLikelyPortal(pageText)
+            val captivePortalNetwork = isWifiCaptivePortal()
             val sameWifi = store.isCurrentWifiProfile(this)
+            val eventPackage = event.packageName?.toString().orEmpty()
+            val systemUiPackage = eventPackage == "com.android.settings" ||
+                eventPackage == "com.android.systemui" ||
+                eventPackage == packageName
 
-            if (store.recordingArmed && sameWifi && likelyPortal && recordingPackage == null) {
-                recordingPackage = event.packageName?.toString()
+            if (store.recordingArmed && sameWifi && recordingPackage == null &&
+                (likelyPortal || (captivePortalNetwork && !systemUiPackage)) &&
+                eventPackage.isNotBlank()) {
+                recordingPackage = eventPackage
                 recordedSteps.clear()
                 lastRecordedClickAt = 0L
-                notifyStatus("Recording portal button presses. Complete the login, then return to Maino and stop recording.")
+                notifyStatus("Portal screen detected. Recording button presses for $eventPackage.")
             }
 
             if (store.recordingArmed && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
-                event.packageName?.toString() == recordingPackage) {
+                eventPackage == recordingPackage) {
                 recordClick(event)
             }
 
@@ -119,7 +128,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (!wifiValidated && likelyPortal && sameWifi) {
+            if (!wifiValidated && (likelyPortal || captivePortalNetwork) && sameWifi) {
                 if (store.autoReplayEnabled && !store.recordingArmed &&
                     !replayedThisSession && !replaying &&
                     SystemClock.elapsedRealtime() - lastReplayAttemptElapsedMs >= REPLAY_RETRY_COOLDOWN_MS &&
@@ -132,7 +141,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 }
             }
         } finally {
-            root.recycle()
+            root?.recycle()
         }
     }
 
