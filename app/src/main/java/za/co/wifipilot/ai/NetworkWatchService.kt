@@ -222,6 +222,12 @@ class NetworkWatchService : Service() {
 
     private fun applyMobileDataPolicy(wifiValidated: Boolean) {
         val service = privilegedService ?: return
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("mobile_data_target", if (wifiValidated) "OFF" else "ON")
+            .putString("mobile_data_policy", "PENDING")
+            .putBoolean("mobile_data_confirmed", false)
+            .apply()
+        publishRuntimeStatus()
         synchronized(this) {
             if (lastPolicyState == wifiValidated || policyQueued) return
             policyQueued = true
