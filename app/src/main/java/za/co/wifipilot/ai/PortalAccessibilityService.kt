@@ -224,7 +224,8 @@ class PortalAccessibilityService : AccessibilityService() {
         val feedback = interactionFeedback ?: return
         val safeLabel = label.take(34).ifBlank { "Button" }
         handler.removeCallbacks(hideInteractionFeedback)
-        feedback.text = "✓  Interaction $index recorded\\n$safeLabel"
+        feedback.animate().cancel()
+        feedback.text = "✓  Interaction $index recorded\n$safeLabel"
         feedback.visibility = View.VISIBLE
         feedback.alpha = 0f
         feedback.translationY = dp(8).toFloat()
