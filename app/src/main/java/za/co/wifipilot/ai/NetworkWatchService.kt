@@ -208,6 +208,33 @@ class NetworkWatchService : Service() {
             .putString("wifi_state", wifiState.name)
             .putLong("wifi_telemetry_updated_elapsed", SystemClock.elapsedRealtime())
             .apply()
+        publishRecoveryAssessment(prefs, rssi)
+    }
+
+    /** Publishes an advisory recovery plan; no disruptive network action is automated. */
+    private fun publishRecoveryAssessment(prefs: android.content.SharedPreferences, rssi: Int) {
+        val history = WifiLinkHistory.decode(prefs.getString("wifi_link_history", null))
+        val failureStreak = history.asReversed().takeWhile {
+            it.state != SmartConnectivityPolicy.WifiState.INTERNET_OK
+        }.size
+        val assessment = AdaptiveRecoveryEngine.assess(
+            AdaptiveRecoveryEngine.Input(
+                state = wifiState,
+                rssiDbm = rssi,
+                consecutiveUnvalidatedSamples = failureStreak,
+                lastRecoveryAttemptElapsedMs = prefs.getLong("recovery_last_attempt_elapsed", -1L)
+                    .takeIf { it >= 0L },
+                nowElapsedMs = SystemClock.elapsedRealtime()
+            )
+        )
+        prefs.edit()
+            .putString("recovery_action", assessment.action.name)
+            .putString("recovery_severity", assessment.severity.name)
+            .putString("recovery_reason", assessment.reason)
+            .putInt("recovery_failure_streak", assessment.failureStreak)
+            .putLong("recovery_cooldown_remaining_ms", assessment.cooldownRemainingMs)
+            .putLong("recovery_assessed_elapsed_ms", SystemClock.elapsedRealtime())
+            .apply()
     }
 
     override fun onCreate() {
