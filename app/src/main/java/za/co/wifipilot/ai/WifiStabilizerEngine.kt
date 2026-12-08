@@ -43,7 +43,9 @@ internal object WifiStabilizerEngine {
             state != SmartConnectivityPolicy.WifiState.NO_INTERNET ||
             rssiDbm !in RADIO_RECOVERY_MIN_RSSI_DBM..-1 ||
             failureStreak < RADIO_RECOVERY_FAILURE_THRESHOLD) return false
-        if (lastAttemptElapsedMs == null) return true
+        // elapsedRealtime resets at reboot; a persisted timestamp from the previous boot
+        // is therefore in the future and must not lock recovery out until the old uptime.
+        if (lastAttemptElapsedMs == null || lastAttemptElapsedMs > nowElapsedMs) return true
         return nowElapsedMs - lastAttemptElapsedMs >= RADIO_RECOVERY_COOLDOWN_MS
     }
 

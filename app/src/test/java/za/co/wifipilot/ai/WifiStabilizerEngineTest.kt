@@ -55,6 +55,9 @@ class WifiStabilizerEngineTest {
     @Test fun radioRecoveryRejectsInvalidSignalTelemetry() {
         assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -127, 9, true, null, 100_000L))
     }
+    @Test fun radioRecoveryIgnoresFutureElapsedTimestampAfterReboot() {
+        assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, 900_000L, 100_000L))
+    }
     @Test fun radioRecoveryCircuitBreakerAllowsFirstAttempt() {
         assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, null, 100_000L, 0))
     }

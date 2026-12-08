@@ -335,7 +335,7 @@ class NetworkWatchService : Service() {
         val bridge = privilegedService
         val now = SystemClock.elapsedRealtime()
         val lastAttempt = prefs.getLong("wifi_radio_recovery_last_attempt_elapsed", -1L)
-            .takeIf { it >= 0L }
+            .takeIf { it >= 0L && it <= now }
         val storedWindowStart = prefs.getLong("wifi_radio_recovery_window_start_elapsed", -1L)
         val windowIsCurrent = storedWindowStart >= 0L && now >= storedWindowStart &&
             now - storedWindowStart < WifiStabilizerEngine.RADIO_RECOVERY_WINDOW_MS
