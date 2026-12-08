@@ -37,16 +37,16 @@ class MainActivitySmokeTest {
                 }
                 collect(activity.findViewById(android.R.id.content))
                 val ordered = listOf(
-                    "Start Smart Stay Alive",
-                    "Enable background survival",
-                    "Set up Advanced System Access (Shizuku)",
-                    "Smart Mobile Data: OFF",
-                    "Use Phone MAC for current Wi-Fi",
-                    "Enable captive-portal accessibility",
-                    "Open Captive Portal Recorder",
-                    "Stop recording and save login",
-                    "Enable automatic portal replay",
-                    "Clear saved portal login"
+                    "LIVE NETWORK CONTROL",
+                    "WI-FI LINK GUARD",
+                    "ENABLE WI-FI STABILISER",
+                    "SYSTEM TELEMETRY",
+                    "SMART MOBILE DATA",
+                    "ADVANCED SYSTEM ACCESS",
+                    "PORTAL WORKFLOW",
+                    "OPEN PORTAL RECORDER",
+                    "STOP RECORDING  /  SAVE",
+                    "TOGGLE AUTOMATIC REPLAY"
                 )
                 val positions = ordered.map { labels.indexOf(it) }
                 assertTrue("Every primary control must be present: $positions", positions.all { it >= 0 })
@@ -54,8 +54,10 @@ class MainActivitySmokeTest {
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
                 assertFalse(labels.any { it.contains("Turn mobile data ON now") || it.contains("Turn mobile data OFF now") })
-                assertTrue("Only the Smart Mobile Data automation toggle should be present",
-                    labels.any { it == "Smart Mobile Data: ON" || it == "Smart Mobile Data: OFF" })
+                assertTrue("Wi-Fi stabiliser must be the primary control",
+                    labels.any { it == "ENABLE WI-FI STABILISER" || it == "DISABLE WI-FI STABILISER" })
+                assertTrue("Mobile-data fallback must remain optional",
+                    labels.any { it == "SMART MOBILE DATA" })
                 assertFalse(labels.any { it.equals("Emergency stop", ignoreCase = true) })
             }
         }

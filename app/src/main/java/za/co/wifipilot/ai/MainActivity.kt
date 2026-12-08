@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
     private lateinit var smartMobileDataToggle: Button
+    private lateinit var wifiStabilizerToggle: Button
+    private lateinit var wifiStabilizerStatus: TextView
+    private var pendingWifiStabilizerPermission = false
     private var pendingSmartMobileDataPermission = false
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
@@ -231,6 +234,21 @@ class MainActivity : Activity() {
         root.addView(hero)
         addGap(root, 14)
 
+        section(root, "00", "Wi-Fi stabiliser", "Keep-alive monitoring • Wi-Fi-only probes • conservative recovery")
+        val stabilizer = panel()
+        stabilizer.addView(text("WI-FI LINK GUARD", 11f, cyan, true))
+        wifiStabilizerStatus = text("STANDBY • stabiliser disabled", 13f, white, true).apply {
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        stabilizer.addView(wifiStabilizerStatus)
+        stabilizer.addView(text("Maino sends a small network-bound reachability check while Wi-Fi is connected. It will not switch off your Wi-Fi radio or silently use mobile data to fake a successful check.", 12f, muted).apply {
+            setPadding(0, 0, 0, dp(12))
+        })
+        wifiStabilizerToggle = action("ENABLE WI-FI STABILISER", true) { toggleWifiStabilizer() }
+        stabilizer.addView(wifiStabilizerToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(stabilizer)
+        addGap(root, 18)
+
         // One glance telemetry. Details are grouped by execution stage, not scattered.
         val telemetry = panel()
         telemetry.addView(text("SYSTEM TELEMETRY", 10f, cyan, true))
@@ -252,7 +270,7 @@ class MainActivity : Activity() {
         root.addView(telemetry)
         addGap(root, 18)
 
-        section(root, "01", "Connectivity & failover", "Establish the monitor before enabling automation")
+        section(root, "01", "Optional mobile-data fallback", "Secondary feature • disabled unless you explicitly enable it")
         val connectivity = panel()
         connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
         connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
@@ -263,7 +281,7 @@ class MainActivity : Activity() {
         root.addView(connectivity)
         addGap(root, 18)
 
-        section(root, "02", "System authorisation", "Grant the bridge required to control mobile data")
+        section(root, "02", "System authorisation", "Optional Shizuku bridge for supported privileged operations")
         val access = panel()
         systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
         access.addView(systemAccess)
@@ -488,6 +506,24 @@ class MainActivity : Activity() {
         val batteryOn = Android14Workarounds.batteryOptimizationIgnored(this)
         setIndicator(batteryIndicator, batteryOn, "Background survival", if (batteryOn) "battery exemption active" else "battery optimisation may restrict background work")
         val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val stabilizerEnabled = prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        wifiStabilizerToggle.text = if (stabilizerEnabled) "DISABLE WI-FI STABILISER" else "ENABLE WI-FI STABILISER"
+        wifiStabilizerToggle.setTextColor(if (stabilizerEnabled) 0xFF61D6A6.toInt() else 0xFF07131D.toInt())
+        val keepAliveResult = prefs.getString("wifi_keepalive_result", "WAITING") ?: "WAITING"
+        val keepAliveAction = prefs.getString("wifi_stabilizer_action", "WAIT_FOR_NETWORK") ?: "WAIT_FOR_NETWORK"
+        val keepAliveFailures = prefs.getInt("wifi_keepalive_failure_streak", 0)
+        val keepAliveAge = prefs.getLong("wifi_keepalive_last_elapsed", 0L)
+        val keepAliveAgeText = if (keepAliveAge > 0L)
+            "${((android.os.SystemClock.elapsedRealtime() - keepAliveAge).coerceAtLeast(0L) / 1000L)}s ago"
+            else "not yet run"
+        wifiStabilizerStatus.text = buildString {
+            append(if (stabilizerEnabled) "ACTIVE" else "STANDBY").append(" • ")
+            append(prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN").append("\n")
+            append("Last Wi-Fi probe: ").append(keepAliveResult.replace('_', ' ')).append(" • ").append(keepAliveAgeText)
+            append("\\nRecovery assessment: ").append(keepAliveAction.replace('_', ' '))
+            append(" • failure streak ").append(keepAliveFailures)
+        }
+        wifiStabilizerStatus.setTextColor(if (stabilizerEnabled) 0xFF61D6A6.toInt() else 0xFF8FA3B8.toInt())
         val appInstalled = try {
             packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
             true
@@ -619,6 +655,29 @@ class MainActivity : Activity() {
             startService(intent)
         }
     }
+    private fun toggleWifiStabilizer() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        if (enabled && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingWifiStabilizerPermission = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        prefs.edit().putBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, enabled).apply()
+        if (enabled && !isMonitorRunning()) {
+            startMonitor()
+        } else if (isMonitorRunning()) {
+            startService(Intent(this, NetworkWatchService::class.java)
+                .setAction(NetworkWatchService.ACTION_WIFI_STABILIZER_CHANGED))
+        }
+        Toast.makeText(this,
+            if (enabled) "Wi-Fi stabiliser enabled. Keep-alive checks are bound to Wi-Fi only."
+            else "Wi-Fi stabiliser disabled. Existing Wi-Fi monitoring remains available.",
+            Toast.LENGTH_LONG).show()
+        refreshFeatureIndicators()
+    }
+
     private fun toggleSmartMobileData() {
         val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
         val enabled = !prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
@@ -793,9 +852,15 @@ class MainActivity : Activity() {
         } else if (requestCode == REQUEST_PORTAL_LOCATION) {
             Toast.makeText(this, "Location permission is required to bind the workflow to the current Wi-Fi SSID.", Toast.LENGTH_LONG).show()
         } else if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (pendingWifiStabilizerPermission) {
+                pendingWifiStabilizerPermission = false
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, true).apply()
+            }
             pendingSmartMobileDataPermission = false
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
+            pendingWifiStabilizerPermission = false
             val smartFeatureWasWaiting = pendingSmartMobileDataPermission ||
                 getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
                     .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)

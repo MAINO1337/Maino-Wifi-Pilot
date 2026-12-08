@@ -51,6 +51,16 @@ class NetworkWatchService : Service() {
     // One bounded, network-bound HTTP probe per Wi-Fi Network. It never falls back to cellular.
     private val portalProbeExecutor = Executors.newFixedThreadPool(2)
     private val portalProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
+    private val keepAliveExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var keepAliveInFlight = false
+    private val keepAliveRunnable = object : Runnable {
+        override fun run() {
+            if (!isWifiStabilizerEnabled()) return
+            runWifiKeepAlive()
+            val interval = WifiStabilizerEngine.intervalFor(wifiState)
+            if (interval > 0L) mainHandler.postDelayed(this, interval)
+        }
+    }
 
     private val dataFallbackRunnable = Runnable {
         scheduleMobileDataPolicy()
@@ -230,6 +240,12 @@ class NetworkWatchService : Service() {
             wifiNetworks.isNotEmpty() -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             else -> SmartConnectivityPolicy.WifiState.DISCONNECTED
         }
+        if (isWifiStabilizerEnabled()) {
+            mainHandler.removeCallbacks(keepAliveRunnable)
+            if (wifiState != SmartConnectivityPolicy.WifiState.DISCONNECTED) {
+                mainHandler.postDelayed(keepAliveRunnable, 1_000L)
+            }
+        }
         if (wifiState != previousState) {
             getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
                 .putString("last_wifi_transition", "${previousState.name} -> ${wifiState.name}")
@@ -238,6 +254,64 @@ class NetworkWatchService : Service() {
         }
         publishWifiTelemetry()
         updateNotification()
+    }
+
+    private fun isWifiStabilizerEnabled(): Boolean =
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(PREF_WIFI_STABILIZER_ENABLED, false)
+
+    /** Tiny HTTP 204 probe pinned to the selected Wi-Fi Network, never cellular. */
+    private fun runWifiKeepAlive() {
+        if (keepAliveInFlight || wifiNetworks.isEmpty()) return
+        val candidate = wifiNetworks.entries.firstOrNull {
+            it.value == SmartConnectivityPolicy.WifiState.INTERNET_OK ||
+                it.value == SmartConnectivityPolicy.WifiState.NO_INTERNET
+        }?.key ?: return
+        keepAliveInFlight = true
+        try {
+            keepAliveExecutor.execute {
+                val outcome = try {
+                    when (CaptivePortalProbe.probe(candidate)) {
+                        CaptivePortalProbe.Result.INTERNET_PROBE_OK -> WifiStabilizerEngine.ProbeOutcome.INTERNET_OK
+                        CaptivePortalProbe.Result.CAPTIVE_PORTAL -> WifiStabilizerEngine.ProbeOutcome.CAPTIVE_PORTAL
+                        CaptivePortalProbe.Result.INDETERMINATE -> WifiStabilizerEngine.ProbeOutcome.INDETERMINATE
+                    }
+                } catch (_: Throwable) {
+                    WifiStabilizerEngine.ProbeOutcome.INDETERMINATE
+                }
+                val tracked = wifiNetworks.containsKey(candidate)
+                val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                val previous = prefs.getInt("wifi_keepalive_failure_streak", 0)
+                val failures = when (outcome) {
+                    WifiStabilizerEngine.ProbeOutcome.INTERNET_OK -> 0
+                    WifiStabilizerEngine.ProbeOutcome.CAPTIVE_PORTAL -> previous
+                    WifiStabilizerEngine.ProbeOutcome.INDETERMINATE -> previous + 1
+                }
+                val assessedState = if (outcome == WifiStabilizerEngine.ProbeOutcome.CAPTIVE_PORTAL)
+                    SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL else wifiState
+                val assessment = if (tracked) WifiStabilizerEngine.assess(
+                    assessedState, prefs.getInt("wifi_rssi_dbm", -127), failures
+                ) else null
+                prefs.edit()
+                    .putLong("wifi_keepalive_last_elapsed", SystemClock.elapsedRealtime())
+                    .putString("wifi_keepalive_result", if (tracked) outcome.name else "NETWORK_CHANGED_DURING_PROBE")
+                    .putInt("wifi_keepalive_failure_streak", failures)
+                    .putString("wifi_stabilizer_action", assessment?.action?.name ?: "WAIT_FOR_NETWORK")
+                    .putString("wifi_stabilizer_reason", assessment?.reason ?: "Wi-Fi network changed during probe")
+                    .putLong("wifi_stabilizer_updated_ms", System.currentTimeMillis())
+                    .apply()
+                if (tracked && outcome == WifiStabilizerEngine.ProbeOutcome.CAPTIVE_PORTAL &&
+                    wifiNetworks[candidate] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    wifiNetworks[candidate] = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                    mainHandler.post { recomputeWifiState() }
+                }
+                // A 204 probe is recorded as a keep-alive success, but Android's
+                // NET_CAPABILITY_VALIDATED remains authoritative for app routing.
+                keepAliveInFlight = false
+            }
+        } catch (_: Throwable) {
+            keepAliveInFlight = false
+        }
     }
 
     /** Publishes privacy-safe radio telemetry; no SSID/BSSID is stored. */
@@ -341,13 +415,22 @@ class NetworkWatchService : Service() {
         } catch (_: Throwable) { }
         publishWifiTelemetry()
         mainHandler.removeCallbacks(linkSampleRunnable)
+        mainHandler.removeCallbacks(keepAliveRunnable)
         mainHandler.postDelayed(linkSampleRunnable, LINK_SAMPLE_TICK_MS)
+        if (isWifiStabilizerEnabled()) mainHandler.postDelayed(keepAliveRunnable, KEEP_ALIVE_START_DELAY_MS)
         scheduleMobileDataPolicy()
         mainHandler.removeCallbacks(shizukuRetryRunnable)
         mainHandler.postDelayed(shizukuRetryRunnable, SHIZUKU_RETRY_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_WIFI_STABILIZER_CHANGED) {
+            mainHandler.removeCallbacks(keepAliveRunnable)
+            if (isWifiStabilizerEnabled() && wifiState != SmartConnectivityPolicy.WifiState.DISCONNECTED) {
+                mainHandler.postDelayed(keepAliveRunnable, 1_000L)
+            }
+            updateNotification()
+        }
         if (intent?.action == ACTION_REFRESH_PRIVILEGED_ACCESS || intent?.action == ACTION_RESTORE_MONITOR) {
             lastPolicyState = null
             if (isSmartMobileDataEnabled()) bindPrivilegedService()
@@ -677,6 +760,7 @@ class NetworkWatchService : Service() {
         }
         policyExecutor.shutdownNow()
         portalProbeExecutor.shutdownNow()
+        keepAliveExecutor.shutdownNow()
         portalProbeInFlight.clear()
         if (defaultRegistered) {
             try { connectivity.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) { }
@@ -700,6 +784,9 @@ class NetworkWatchService : Service() {
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
+        private const val KEEP_ALIVE_START_DELAY_MS = 8_000L
+        const val PREF_WIFI_STABILIZER_ENABLED = "wifi_stabilizer_enabled"
+        const val ACTION_WIFI_STABILIZER_CHANGED = "za.co.wifipilot.ai.WIFI_STABILIZER_CHANGED"
         private const val LINK_SAMPLE_TICK_MS = 60 * 1_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val PREF_SMART_MOBILE_DATA_ENABLED = "smart_mobile_data_enabled"
