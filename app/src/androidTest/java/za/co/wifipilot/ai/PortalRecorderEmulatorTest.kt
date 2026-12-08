@@ -86,7 +86,7 @@ class PortalRecorderEmulatorTest {
         val context = instrumentation.targetContext
         instrumentation.uiAutomation.executeShellCommand(
             "pm grant za.co.wifipilot.ai android.permission.ACCESS_FINE_LOCATION; pm grant za.co.wifipilot.ai android.permission.ACCESS_COARSE_LOCATION"
-        ).use { it.readBytes() }
+        ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { stream -> stream.readBytes() } }
         enableRecorderService()
 
         val store = PortalWorkflowStore(context)
