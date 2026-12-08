@@ -19,7 +19,7 @@ class PortalRecorderEmulatorTest {
     private fun enableRecorderService() {
         instrumentation.uiAutomation.executeShellCommand(
             "settings put secure enabled_accessibility_services za.co.wifipilot.ai/.PortalAccessibilityService; settings put secure accessibility_enabled 1"
-        ).use { it.readBytes() }
+        ).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { stream -> stream.readBytes() } }
         Thread.sleep(2_000)
     }
 
