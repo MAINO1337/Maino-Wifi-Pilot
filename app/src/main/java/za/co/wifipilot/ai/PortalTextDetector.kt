@@ -16,7 +16,8 @@ internal object PortalTextDetector {
         "sign in required",
         "you must sign in",
         "connect to the internet",
-        "internet access is restricted"
+        "internet access is restricted",
+        "mainowifi portal simulator"
     )
 
     fun isLikelyPortal(visibleText: String): Boolean {
