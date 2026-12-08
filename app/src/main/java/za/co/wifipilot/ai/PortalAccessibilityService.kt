@@ -55,6 +55,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private var diagnosticPairedTaps = 0
     private var diagnosticTapFallbacks = 0
     private var diagnosticLastTap = "none"
+    private var diagnosticLastTapDecision = "none"
     private var replaying = false
     private var replayedThisSession = false
     private var lastReplayAttemptElapsedMs = 0L
@@ -262,31 +263,55 @@ class PortalAccessibilityService : AccessibilityService() {
                 targetPackage = activeRoot.packageName?.toString().orEmpty()
                 val source = findNodeAtPoint(activeRoot, x, y)
                 if (source != null) {
-                    var target: AccessibilityNodeInfo = source!!
+                    // Walk the complete hit-target ancestry. Chromium/WebView
+                    // frequently exposes a non-clickable leaf inside a WebView
+                    // container, so requiring isClickable on the leaf loses taps.
+                    val ancestry = mutableListOf<AccessibilityNodeInfo>(source)
+                    var actionable: AccessibilityNodeInfo? = null
+                    var webViewContainer: AccessibilityNodeInfo? = null
+                    var editable = false
                     try {
-                        for (depth in 0 until 5) {
-                            if (target.isClickable || target.isEditable) break
-                            val parent = target.parent ?: break
-                            if (target !== source) target.recycle()
-                            target = parent
+                        for (depth in 0 until 12) {
+                            val node = ancestry.last()
+                            val className = node.className?.toString().orEmpty()
+                            if (node.isEditable || node.isPassword ||
+                                className.contains("EditText", true) ||
+                                className.contains("Password", true)) editable = true
+                            if (actionable == null && node.isClickable) actionable = node
+                            if (webViewContainer == null && className.contains("WebView", true)) {
+                                webViewContainer = node
+                            }
+                            val parent = node.parent ?: break
+                            ancestry += parent
                         }
-                        val className = target.className?.toString().orEmpty()
-                        val editable = target.isEditable || className.contains("EditText", true) ||
-                            className.contains("Password", true)
-                        eligibleTarget = !editable && (target.isClickable || source.isClickable)
-                        targetClass = className
-                        targetViewId = target.viewIdResourceName.orEmpty()
-                        targetLabel = target.text?.toString()?.trim().orEmpty()
-                            .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
+                        val selected = actionable ?: webViewContainer ?: source
+                        targetClass = selected.className?.toString().orEmpty()
+                        targetViewId = selected.viewIdResourceName.orEmpty()
+                        targetLabel = selected.text?.toString()?.trim().orEmpty()
+                            .ifBlank { selected.contentDescription?.toString()?.trim().orEmpty() }
                             .ifBlank { "WebView control" }
+                        // A tap is eligible if Android exposes an actionable
+                        // node OR the point is inside a WebView subtree. In both
+                        // cases every exposed ancestor is checked for editable
+                        // and password controls before coordinates are retained.
+                        eligibleTarget = !editable && (actionable != null || webViewContainer != null)
+                        diagnosticLastTapDecision = when {
+                            editable -> "REJECTED: editable/password target"
+                            actionable != null -> "ELIGIBLE: clickable node"
+                            webViewContainer != null -> "ELIGIBLE: non-editable WebView target"
+                            else -> "REJECTED: no clickable/WebView ancestor"
+                        }
                     } finally {
-                        if (target !== source) target.recycle()
-                        source.recycle()
+                        ancestry.forEach { try { it.recycle() } catch (_: Exception) { } }
                     }
+                } else {
+                    diagnosticLastTapDecision = "REJECTED: no accessibility node at tap point"
                 }
             } finally {
                 activeRoot.recycle()
             }
+        } else {
+            diagnosticLastTapDecision = "REJECTED: no active accessibility root"
         }
         val tap = PhysicalTap(
             x, y, event.eventTime, width, height, rotation,
@@ -310,12 +335,26 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun recordUnmatchedPhysicalTap(tap: PhysicalTap) {
         if (!::store.isInitialized || !store.recordingActive || store.recordingPaused ||
             !store.recordingArmed || !store.isCurrentWifiProfile(this) ||
-            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS || !tap.eligibleTarget) return
+            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
+        if (!tap.eligibleTarget) return
         if (tap.packageName.isBlank() || tap.packageName == packageName ||
-            tap.packageName == "com.android.settings" || tap.packageName == "com.android.systemui") return
-        val root = rootInActiveWindow ?: return
+            tap.packageName == "com.android.settings" || tap.packageName == "com.android.systemui") {
+            diagnosticLastTapDecision = "REJECTED: system/unknown package"
+            updateRecorderOverlay()
+            return
+        }
+        val root = rootInActiveWindow
+        if (root == null) {
+            diagnosticLastTapDecision = "REJECTED: active window disappeared before fallback"
+            updateRecorderOverlay()
+            return
+        }
         try {
-            if (root.packageName?.toString() != tap.packageName) return
+            if (root.packageName?.toString() != tap.packageName) {
+                diagnosticLastTapDecision = "REJECTED: foreground package changed"
+                updateRecorderOverlay()
+                return
+            }
         } finally {
             root.recycle()
         }
@@ -335,6 +374,7 @@ class PortalAccessibilityService : AccessibilityService() {
         store.saveDraftSteps(recordedSteps)
         lastRecordedClickAt = tap.eventTimeMs
         diagnosticTapFallbacks++
+        diagnosticLastTapDecision = "RECORDED: verified WebView/clickable tap"
         updateRecorderOverlay()
         showInteractionRecordedFeedback(tap.label, recordedSteps.size)
     }
@@ -504,7 +544,7 @@ class PortalAccessibilityService : AccessibilityService() {
         recordedSteps.clear()
         store.saveDraftSteps(emptyList())
         diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
-        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"
+        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"; diagnosticLastTapDecision = "waiting for tap"
         pendingPhysicalTaps.clear()
         diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
         recordingPackage = null
@@ -526,7 +566,7 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
         recorderDiagnostics?.text = if (store.recordingActive) {
-            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • fallback $diagnosticTapFallbacks • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}"
+            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • fallback $diagnosticTapFallbacks • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}\nTap decision: $diagnosticLastTapDecision"
         } else "Diagnostics start when you tap Start Recording."
         startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
         pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
