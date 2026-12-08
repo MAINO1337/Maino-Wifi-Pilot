@@ -210,7 +210,7 @@ class PortalAccessibilityService : AccessibilityService() {
         try {
             for (depth in 0 until 5) {
                 val className = target.className?.toString().orEmpty()
-                if (target.isEditable || className.contains("EditText", true) ||
+                if (target.isEditable || target.isPassword || className.contains("EditText", true) ||
                     className.contains("Password", true)) return false
                 val parent = target.parent ?: break
                 if (target !== source) target.recycle()
@@ -318,9 +318,9 @@ class PortalAccessibilityService : AccessibilityService() {
             targetPackage, targetViewId, targetLabel, targetClass, eligibleTarget
         )
         pendingPhysicalTaps += tap
-        // If WebView never emits TYPE_VIEW_CLICKED, try a conservative fallback
-        // after the accessibility-event pairing window. Only clickable,
-        // non-editable accessibility nodes are eligible.
+        // If WebView never emits TYPE_VIEW_CLICKED, try a delayed fallback after
+        // the pairing window. Eligible targets are clickable nodes or nodes
+        // inside a WebView subtree, provided no exposed ancestor is editable.
         handler.postDelayed({
             if (pendingPhysicalTaps.remove(tap)) recordUnmatchedPhysicalTap(tap)
         }, 1_900L)
