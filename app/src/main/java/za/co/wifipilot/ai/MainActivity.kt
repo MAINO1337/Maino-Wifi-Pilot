@@ -95,154 +95,216 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         portalWorkflowStore = PortalWorkflowStore(this)
-        val content = LinearLayout(this).apply {
+
+        // Dark operations-console palette: restrained cyan telemetry, amber warnings,
+        // high-contrast controls and no decorative clutter.
+        window.statusBarColor = 0xFF080E18.toInt()
+        window.navigationBarColor = 0xFF080E18.toInt()
+        window.decorView.systemUiVisibility = 0
+
+        val bg = 0xFF080E18.toInt()
+        val panel = 0xFF111C2B.toInt()
+        val panelRaised = 0xFF172538.toInt()
+        val cyan = 0xFF58D7E8.toInt()
+        val muted = 0xFF8FA3B8.toInt()
+        val white = 0xFFEAF2FA.toInt()
+        val line = 0xFF263A50.toInt()
+        val green = 0xFF61D6A6.toInt()
+
+        fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+        fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+            TextView(this).apply {
+                this.text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+            }
+        fun panel(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 48, 40, 32)
-            gravity = Gravity.TOP
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(panel)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), line)
+            }
         }
+        fun addGap(parent: LinearLayout, height: Int = 12) {
+            parent.addView(android.view.View(this), LinearLayout.LayoutParams(1, dp(height)))
+        }
+        fun section(parent: LinearLayout, number: String, name: String, hint: String) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(text(number, 11f, cyan, true))
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(11), 0, 0, 0)
+            }
+            labels.addView(text(name.uppercase(), 12f, white, true))
+            labels.addView(text(hint, 11f, muted))
+            row.addView(labels)
+            parent.addView(row)
+            addGap(parent, 9)
+        }
+        fun action(label: String, primary: Boolean = false, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(if (primary) 0xFF07131D.toInt() else white)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (primary) cyan else panelRaised)
+                    cornerRadius = dp(11).toFloat()
+                    if (!primary) setStroke(dp(1), line)
+                }
+                minHeight = dp(48)
+                stateListAnimator = null
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { onClick() }
+            }
+        fun addAction(parent: LinearLayout, button: Button, bottom: Int = 8) {
+            parent.addView(button, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { bottomMargin = dp(bottom) })
+        }
+        fun smallLabel(parent: LinearLayout, value: String) {
+            parent.addView(text(value, 10f, muted))
+        }
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            setBackgroundColor(bg)
+            setPadding(0, 0, 0, dp(22))
         }
-        val root = content
-        val heading = TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 27f
-            setTextColor(0xFF102A43.toInt())
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(22), dp(18), dp(28))
         }
-        val subtitle = TextView(this).apply {
-            text = "LOCAL WI-FI CONNECTIVITY ASSISTANT"
-            textSize = 11f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 8, 0, 20)
+        scroll.addView(root, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val masthead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        status = TextView(this).apply {
-            textSize = 16f
-            setTextColor(0xFF17324D.toInt())
-            text = "● Monitoring stopped\nStart monitoring to observe network changes."
-            setPadding(0, 20, 0, 18)
-        }
-        systemAccess = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 4, 0, 12)
-        }
-        compatibility = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 4, 0, 16)
-        }
-        fun indicator(): TextView = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 5, 0, 5)
-        }
-        val indicatorsTitle = TextView(this).apply { text = "LIVE FEATURE STATUS"; textSize = 12f; setTextColor(0xFF526777.toInt()); setPadding(0, 8, 0, 8) }
-        monitorIndicator = indicator()
-        accessibilityIndicator = indicator()
-        replayIndicator = indicator()
-        batteryIndicator = indicator()
-        shizukuIndicator = indicator()
-        linkIntelligenceIndicator = indicator()
-        val start = Button(this).apply {
-            text = "Start Smart Stay Alive"
-            setOnClickListener {
-                if (isMonitorRunning()) stopMonitor()
-                else if (Build.VERSION.SDK_INT >= 33 &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    pendingSmartMobileDataPermission = true
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-                } else {
-                    pendingSmartMobileDataPermission = false
-                    startMonitor()
-                }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        brand.addView(text("MAINO  /  SYSTEMS", 10f, cyan, true))
+        brand.addView(text("WiFi Pilot", 29f, white, true).apply { setPadding(0, dp(5), 0, 0) })
+        masthead.addView(brand)
+        masthead.addView(text("FIELD CONSOLE\\nBUILD 03", 9f, muted, true).apply { gravity = Gravity.END })
+        root.addView(masthead)
+        addGap(root, 18)
+
+        val hero = panel().apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF172B40.toInt(), 0xFF101A29.toInt())
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0xFF31536B.toInt())
             }
         }
-        monitorToggleButton = start
-        val battery = Button(this).apply {
-            text = "Enable background survival"
-            setOnClickListener {
-                if (Android14Workarounds.batteryOptimizationIgnored(this@MainActivity)) {
-                    Toast.makeText(this@MainActivity, "Battery optimisation exemption is already active.", Toast.LENGTH_LONG).show()
-                } else {
-                    Android14Workarounds.requestBatteryExemption(this@MainActivity)
-                }
+        hero.addView(text("LIVE NETWORK CONTROL", 10f, cyan, true))
+        status = text("●  SYSTEM STANDBY\\nMonitoring is currently offline.", 15f, white, true).apply {
+            setPadding(0, dp(12), 0, dp(14))
+        }
+        hero.addView(status)
+        smallLabel(hero, "AUTOMATION ENGINE")
+        val startButton = action("INITIALISE MONITOR", true) {
+            if (isMonitorRunning()) stopMonitor()
+            else if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                pendingSmartMobileDataPermission = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            } else {
+                pendingSmartMobileDataPermission = false
+                startMonitor()
             }
         }
-        smartMobileDataToggle = Button(this).apply {
-            isAllCaps = false
-            setOnClickListener { toggleSmartMobileData() }
+        monitorToggleButton = startButton
+        addGap(hero, 10)
+        hero.addView(startButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(hero)
+        addGap(root, 14)
+
+        // One glance telemetry. Details are grouped by execution stage, not scattered.
+        val telemetry = panel()
+        telemetry.addView(text("SYSTEM TELEMETRY", 10f, cyan, true))
+        addGap(telemetry, 10)
+        status.apply { textSize = 15f }
+        monitorIndicator = text("○  Network monitor  •  waiting", 12f, muted)
+        accessibilityIndicator = text("○  Portal accessibility  •  not enabled", 12f, muted)
+        replayIndicator = text("○  Portal replay  •  not configured", 12f, muted)
+        batteryIndicator = text("○  Background execution  •  check required", 12f, muted)
+        shizukuIndicator = text("○  System bridge  •  not connected", 12f, muted)
+        linkIntelligenceIndicator = text("LINK INTELLIGENCE  •  collecting", 11f, muted)
+        listOf(monitorIndicator, accessibilityIndicator, replayIndicator, batteryIndicator, shizukuIndicator).forEach {
+            it.setPadding(0, dp(5), 0, dp(5))
+            telemetry.addView(it)
         }
-        val phoneMac = Button(this).apply {
-            text = "Use Phone MAC for current Wi-Fi"
-            setOnClickListener { showPhoneMacInstructions() }
-        }
-        val advanced = Button(this).apply {
-            text = "Set up Advanced System Access (Shizuku)"
-            setOnClickListener { showShizukuSetup() }
-        }
-        val portal = Button(this).apply {
-            text = "Enable captive-portal accessibility"
-            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        val recordPortal = Button(this).apply {
-            text = "Open Captive Portal Recorder"
-            setOnClickListener { showPortalRecorderMenu() }
-        }
-        val stopPortalRecording = Button(this).apply {
-            text = "Stop recording and save login"
-            setOnClickListener { stopPortalRecording() }
-        }
-        val autoPortal = Button(this).apply {
-            text = "Enable automatic portal replay"
-            setOnClickListener { togglePortalAutoReplay() }
-        }
-        val portalSimulation = Button(this).apply {
-            text = "Run captive-portal simulation test"
-            isAllCaps = false
-            setOnClickListener { startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java)) }
-        }
-        val clearPortal = Button(this).apply {
-            text = "Clear saved portal login"
-            setOnClickListener {
-                portalWorkflowStore.clearProfile()
-                Toast.makeText(this@MainActivity, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
-            }
-        }
-        root.addView(heading)
-        root.addView(subtitle)
-        root.addView(status)
-        root.addView(indicatorsTitle)
-        root.addView(monitorIndicator)
-        root.addView(accessibilityIndicator)
-        root.addView(replayIndicator)
-        root.addView(batteryIndicator)
-        root.addView(shizukuIndicator)
-        root.addView(linkIntelligenceIndicator)
-        fun section(label: String) = TextView(this).apply {
-            text = label
-            textSize = 12f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 18, 0, 7)
-        }
-        root.addView(compatibility)
-        root.addView(systemAccess)
-        root.addView(section("1  •  CONNECTIVITY"))
-        root.addView(start)
-        root.addView(section("2  •  BACKGROUND RELIABILITY"))
-        root.addView(battery)
-        root.addView(section("3  •  ADVANCED ACCESS & MOBILE DATA"))
-        root.addView(advanced)
-        root.addView(smartMobileDataToggle)
-        root.addView(phoneMac)
-        root.addView(section("4  •  CAPTIVE PORTAL AUTOMATION"))
-        root.addView(portal)
-        root.addView(recordPortal)
-        root.addView(stopPortalRecording)
-        root.addView(autoPortal)
-        root.addView(portalSimulation)
-        root.addView(clearPortal)
+        addGap(telemetry, 5)
+        linkIntelligenceIndicator.setPadding(0, dp(8), 0, 0)
+        telemetry.addView(linkIntelligenceIndicator)
+        root.addView(telemetry)
+        addGap(root, 18)
+
+        section(root, "01", "Connectivity & failover", "Establish the monitor before enabling automation")
+        val connectivity = panel()
+        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
+        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
+        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
+        root.addView(connectivity)
+        addGap(root, 18)
+
+        section(root, "02", "System authorisation", "Grant the bridge required to control mobile data")
+        val access = panel()
+        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
+        access.addView(systemAccess)
+        addGap(access, 12)
+        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
+        root.addView(access)
+        addGap(root, 18)
+
+        section(root, "03", "Captive portal automation", "Record once. Replay only on the saved Wi-Fi.")
+        val portalCard = panel()
+        portalCard.addView(text("PORTAL WORKFLOW", 11f, cyan, true))
+        portalCard.addView(text("Capture visible button interactions. Typed text and passwords are never recorded.", 12f, muted).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        addAction(portalCard, action("OPEN PORTAL RECORDER") { showPortalRecorderMenu() })
+        addAction(portalCard, action("STOP RECORDING  /  SAVE") { stopPortalRecording() })
+        addAction(portalCard, action("TOGGLE AUTOMATIC REPLAY") { togglePortalAutoReplay() }, 0)
+        root.addView(portalCard)
+        addGap(root, 18)
+
+        section(root, "04", "Diagnostics & device readiness", "Only required maintenance controls")
+        val diagnostics = panel()
+        compatibility = text("DEVICE READINESS\\nChecking background restrictions…", 12f, muted)
+        diagnostics.addView(compatibility)
+        addGap(diagnostics, 10)
+        addAction(diagnostics, action("OPTIMISE BACKGROUND EXECUTION") {
+            if (Android14Workarounds.batteryOptimizationIgnored(this@MainActivity)) {
+                Toast.makeText(this@MainActivity, "Background exemption is already active.", Toast.LENGTH_LONG).show()
+            } else Android14Workarounds.requestBatteryExemption(this@MainActivity)
+        })
+        addAction(diagnostics, action("RUN PORTAL SIMULATION") {
+            startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java))
+        }, 0)
+        root.addView(diagnostics)
+        addGap(root, 18)
+
+        root.addView(text("LOCAL CONTROL  •  NO CLOUD ACCOUNT REQUIRED", 9f, muted, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
+
         setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
