@@ -62,7 +62,7 @@ class PortalRecorderEmulatorTest {
                 val match = findNode(root, label)
                 if (match != null) {
                     try {
-                        var target = match
+                        var target: AccessibilityNodeInfo = match
                         var clicked = false
                         for (depth in 0..5) {
                             if (target.isClickable && target.isEnabled) {
