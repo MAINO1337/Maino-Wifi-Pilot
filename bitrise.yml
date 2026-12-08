@@ -69,7 +69,6 @@ workflows:
     - deploy-to-bitrise-io@2: {}
 
   primary:
-  primary:
     title: Maino WiFi Pilot - Full Android validation
     steps:
     - git-clone@8: {}
