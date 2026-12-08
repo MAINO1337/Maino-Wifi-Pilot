@@ -3,15 +3,15 @@
 Native Android Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX2 (Android 14).
 
 **Application ID:** `za.co.wifipilot.ai`  
-**Version:** 0.2.0-alpha  
+**Version:** 0.3.0-alpha  
 **Build status:** CI build and emulator smoke tests are required before an APK is published.
 
 ## Smart Link Guard
 
 - Tracks Wi-Fi networks independently so that a delayed `onLost` callback for an old network cannot incorrectly mark a newer Wi-Fi connection as disconnected.
-- A validated Wi-Fi connection immediately applies the mobile-data OFF policy.
-- A 10-second grace interval suppresses mobile-data toggling during brief Wi-Fi loss or validation interruptions.
-- If validated Wi-Fi does not return before the grace interval expires, the mobile-data ON policy is applied.
+- When Smart Mobile Data is enabled, validated Wi-Fi immediately applies the mobile-data OFF policy.
+- A 15-second grace interval suppresses mobile-data toggling during brief Wi-Fi loss or validation interruptions.
+- When Smart Mobile Data is enabled and validated Wi-Fi does not return before the grace interval expires, the mobile-data ON policy is applied.
 - A recovery during the grace interval cancels the pending fallback.
 - The grace interval is a software debounce only. It does not fake RF signal, preserve association to an unreachable access point, or force Android to reconnect.
 
@@ -19,27 +19,41 @@ Native Android Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX
 
 Android 10+ deprecated/blocked legacy app-controlled connection methods for ordinary apps targeting modern SDKs. Wi-Fi suggestions can provide candidate networks to Android, but the platform ultimately chooses whether and when to connect. Suggestions are not a way to seize control of the user's existing saved-network list. Maino therefore does not force-disconnect a working network or claim it can override Android's roaming logic.
 
-A stronger-network switch can only be responsibly automated when Maino has an authorised candidate network configuration and Android accepts the suggestion. For ordinary networks already saved by the user, Android's Wi-Fi framework remains the connection-selection authority. Signal-strength polling and repeated scanning are intentionally avoided to limit battery use.
+A stronger-network switch can only be responsibly automated when Maino has an authorised candidate network configuration and Android accepts the suggestion. For ordinary networks already saved by the user, Android's Wi-Fi framework remains the connection-selection authority. Repeated Wi-Fi scans are avoided. Passive connection telemetry is sampled every minute, while history is stored at five-minute intervals to limit battery use.
 
 ## Smart Data Guard
 
 - Uses ConnectivityManager callbacks rather than continuous Wi-Fi scans.
+- Smart Mobile Data is controlled by one user-facing ON/OFF automation toggle; OFF leaves the current mobile-data setting untouched.
+- When enabled, Shizuku is bound only for the automatic policy. The policy turns mobile data off on validated Wi-Fi and requests it on after 15 seconds without validated Wi-Fi.
 - Separately observes Wi-Fi and the active default route.
 - Classifies Wi-Fi as disconnected, connected without validated internet, captive portal, or internet-validated.
-- Uses Shizuku UserService only after the user separately starts Shizuku and grants permission.
+- Uses Shizuku UserService only while Smart Mobile Data is enabled and after the user separately starts Shizuku and grants permission.
 - The app reports whether the system setting read-back matched; actual per-SIM mobile-data state still requires physical-device verification.
+
+## Adaptive Recovery Engine
+
+- Classifies the current Wi-Fi state into a conservative next-step recommendation: captive-portal sign-in, checking Wi-Fi settings, improving access-point proximity, or checking the router/upstream connection.
+- Uses recent local validation history to escalate repeated failures and marks six or more consecutive failed samples as critical.
+- Applies a one-minute anti-repeat cooldown in its deterministic decision model.
+- Publishes the recommendation, severity, failure streak and cooldown state in the Live Link Intelligence panel.
+- Advisory only: it does not force disconnects, toggle Wi-Fi, launch captive-portal UI, or perform disruptive recovery actions. Android retains control of network association and selection.
+- The failure streak is based on stored five-minute history samples; it is not a real-time packet-loss counter.
 
 ## Current implementation
 
 - User-started foreground monitoring service.
 - Concurrent tracking of multiple Wi-Fi Network objects.
-- Ten-second link grace/debounce state machine.
+- Privacy-safe local Wi-Fi history: up to 288 samples (about 24 hours of continuous monitoring at five-minute intervals), tracking RSSI and validation state without storing SSID, BSSID, IP address or portal text.
+- Link-health score combines signal quality (65%) and validated internet availability (35%); trend is calculated from older versus recent samples and is marked insufficient until four samples exist.
+- Fifteen-second link grace/debounce state machine.
 - Validated Wi-Fi immediately cancels the fallback timer.
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
 - Accessibility-based captive-portal detection and user-approved click-sequence recording/replay.
+- Floating recorder overlay with drag handle, elapsed timer, captured-step counter, pause/resume, minimise/expand and Stop & Save controls. The overlay is provided by the enabled Accessibility Service and remains available while the user navigates Android screens.
 - A portal workflow is bound to the current Wi-Fi SSID; it will not replay against a different SSID.
-- Recording stores button text, accessibility view IDs, control class and time between clicks. It does not capture typed values, passwords, cookies, or page contents.
+- Recording stores button text, accessibility view IDs, control class and time between clicks. The app's Captive Portal Recorder menu starts a session and opens the floating panel; the panel can be moved out of the way while the portal is completed. It does not capture typed values, passwords, cookies, or page contents.
 - Replay is opt-in and only runs when the matching captive-portal UI is visible to the enabled Accessibility Service.
 - Replay stops if a recorded control cannot be matched uniquely and safely; it waits for Android's Wi-Fi validation before declaring the login complete.
 - A successful validated Wi-Fi session resets the replay guard so a later portal expiry can trigger the workflow again.

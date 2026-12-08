@@ -10,7 +10,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.ScrollView
+import android.provider.Settings
+import android.text.TextUtils
+import android.app.ActivityManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -25,12 +32,33 @@ class MainActivity : Activity() {
     private lateinit var systemAccess: TextView
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
-    private var pendingPolicyRun = false
+    private lateinit var smartMobileDataToggle: Button
+    private lateinit var wifiStabilizerToggle: Button
+    private lateinit var wifiStabilizerStatus: TextView
+    private var pendingWifiStabilizerPermission = false
+    private var pendingSmartMobileDataPermission = false
     private lateinit var portalWorkflowStore: PortalWorkflowStore
+    private lateinit var monitorIndicator: TextView
+    private lateinit var accessibilityIndicator: TextView
+    private lateinit var replayIndicator: TextView
+    private lateinit var batteryIndicator: TextView
+    private lateinit var shizukuIndicator: TextView
+    private lateinit var linkIntelligenceIndicator: TextView
+    private var monitorToggleButton: Button? = null
+    private val statusHandler = Handler(Looper.getMainLooper())
+    private val statusRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing) {
+                refreshFeatureIndicators()
+                refreshShizukuStatus()
+                statusHandler.postDelayed(this, 2_000L)
+            }
+        }
+    }
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(1)
+    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(4)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -39,9 +67,8 @@ class MainActivity : Activity() {
             try {
                 val report = privilegedService?.systemStatus ?: "No service response"
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku UserService connected\n$report"
-                if (pendingPolicyRun) {
-                    pendingPolicyRun = false
-                    executeMobileDataPolicy()
+                when {
+                    getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false) -> executeMobileDataPolicy()
                 }
             } catch (t: Throwable) {
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nUserService error: ${t.message}"
@@ -60,7 +87,7 @@ class MainActivity : Activity() {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
                 refreshShizukuStatus()
                 Toast.makeText(this, "Advanced system access authorised.", Toast.LENGTH_LONG).show()
-                if (pendingPolicyRun) bindPrivilegedService()
+                if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) bindPrivilegedService()
                 refreshBackgroundPrivilegedAccess()
             } else {
                 Toast.makeText(this, "Shizuku permission was not granted.", Toast.LENGTH_LONG).show()
@@ -71,141 +98,340 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         portalWorkflowStore = PortalWorkflowStore(this)
+
+        // Dark operations-console palette: restrained cyan telemetry, amber warnings,
+        // high-contrast controls and no decorative clutter.
+        window.statusBarColor = 0xFF080E18.toInt()
+        window.navigationBarColor = 0xFF080E18.toInt()
+        window.decorView.systemUiVisibility = 0
+
+        val bg = 0xFF080E18.toInt()
+        val panel = 0xFF111C2B.toInt()
+        val panelRaised = 0xFF172538.toInt()
+        val cyan = 0xFF58D7E8.toInt()
+        val muted = 0xFF8FA3B8.toInt()
+        val white = 0xFFEAF2FA.toInt()
+        val line = 0xFF263A50.toInt()
+        val green = 0xFF61D6A6.toInt()
+
+        fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+        fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+            TextView(this).apply {
+                this.text = value
+                textSize = size
+                setTextColor(color)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+            }
+        fun panel(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(panel)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), line)
+            }
+        }
+        fun addGap(parent: LinearLayout, height: Int = 12) {
+            parent.addView(android.view.View(this), LinearLayout.LayoutParams(1, dp(height)))
+        }
+        fun section(parent: LinearLayout, number: String, name: String, hint: String) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(text(number, 11f, cyan, true))
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(11), 0, 0, 0)
+            }
+            labels.addView(text(name.uppercase(), 12f, white, true))
+            labels.addView(text(hint, 11f, muted))
+            row.addView(labels)
+            parent.addView(row)
+            addGap(parent, 9)
+        }
+        fun action(label: String, primary: Boolean = false, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(if (primary) 0xFF07131D.toInt() else white)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (primary) cyan else panelRaised)
+                    cornerRadius = dp(11).toFloat()
+                    if (!primary) setStroke(dp(1), line)
+                }
+                minHeight = dp(48)
+                stateListAnimator = null
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { onClick() }
+            }
+        fun addAction(parent: LinearLayout, button: Button, bottom: Int = 8) {
+            parent.addView(button, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { bottomMargin = dp(bottom) })
+        }
+        fun smallLabel(parent: LinearLayout, value: String) {
+            parent.addView(text(value, 10f, muted))
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(bg)
+            setPadding(0, 0, 0, dp(22))
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 48, 40, 32)
-            gravity = Gravity.TOP
+            setPadding(dp(18), dp(22), dp(18), dp(28))
         }
-        val heading = TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 27f
-            setTextColor(0xFF102A43.toInt())
+        scroll.addView(root, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val masthead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        val subtitle = TextView(this).apply {
-            text = "LOCAL WI-FI CONNECTIVITY ASSISTANT"
-            textSize = 11f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 8, 0, 20)
-        }
-        status = TextView(this).apply {
-            textSize = 16f
-            setTextColor(0xFF17324D.toInt())
-            text = "● Monitoring stopped\nStart monitoring to observe network changes."
-            setPadding(0, 20, 0, 18)
-        }
-        systemAccess = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 4, 0, 12)
-        }
-        compatibility = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF526777.toInt())
-            setPadding(0, 4, 0, 16)
-        }
-        val start = Button(this).apply {
-            text = "Start Smart Stay Alive"
-            setOnClickListener {
-                if (Build.VERSION.SDK_INT >= 33 &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-                } else startMonitor()
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        brand.addView(text("MAINO  /  SYSTEMS", 10f, cyan, true))
+        brand.addView(text("WiFi Pilot", 29f, white, true).apply { setPadding(0, dp(5), 0, 0) })
+        masthead.addView(brand)
+        masthead.addView(text("FIELD CONSOLE\\nBUILD 03", 9f, muted, true).apply { gravity = Gravity.END })
+        root.addView(masthead)
+        addGap(root, 18)
+
+        val hero = panel().apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF172B40.toInt(), 0xFF101A29.toInt())
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0xFF31536B.toInt())
             }
         }
-        val stop = Button(this).apply {
-            text = "Emergency stop"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, NetworkWatchService::class.java))
-                status.text = "● Monitoring stopped\nThe background observer has been stopped."
-                refreshCompatibility()
+        hero.addView(text("LIVE NETWORK CONTROL", 10f, cyan, true))
+        status = text("●  SYSTEM STANDBY\\nMonitoring is currently offline.", 15f, white, true).apply {
+            setPadding(0, dp(12), 0, dp(14))
+        }
+        hero.addView(status)
+        smallLabel(hero, "AUTOMATION ENGINE")
+        val startButton = action("INITIALISE MONITOR", true) {
+            if (isMonitorRunning()) stopMonitor()
+            else if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                pendingSmartMobileDataPermission = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            } else {
+                pendingSmartMobileDataPermission = false
+                startMonitor()
             }
         }
-        val battery = Button(this).apply {
-            text = "Enable background survival"
-            setOnClickListener {
-                if (Android14Workarounds.batteryOptimizationIgnored(this@MainActivity)) {
-                    Toast.makeText(this@MainActivity, "Battery optimisation exemption is already active.", Toast.LENGTH_LONG).show()
-                } else {
-                    Android14Workarounds.requestBatteryExemption(this@MainActivity)
-                }
-            }
+        monitorToggleButton = startButton
+        addGap(hero, 10)
+        hero.addView(startButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(hero)
+        addGap(root, 14)
+
+        section(root, "00", "Wi-Fi stabiliser", "Keep-alive monitoring • Wi-Fi-only probes • conservative recovery")
+        val stabilizer = panel()
+        stabilizer.addView(text("WI-FI LINK GUARD", 11f, cyan, true))
+        wifiStabilizerStatus = text("STANDBY • stabiliser disabled", 13f, white, true).apply {
+            setPadding(0, dp(8), 0, dp(10))
         }
-        val background = Button(this).apply {
-            text = "HONOR / Android background settings"
-            setOnClickListener { Android14Workarounds.openAppDetails(this@MainActivity) }
+        stabilizer.addView(wifiStabilizerStatus)
+        stabilizer.addView(text("Maino sends a small network-bound reachability check while Wi-Fi is connected. It will not switch off your Wi-Fi radio or silently use mobile data to fake a successful check.", 12f, muted).apply {
+            setPadding(0, 0, 0, dp(12))
+        })
+        wifiStabilizerToggle = action("ENABLE WI-FI STABILISER", true) { toggleWifiStabilizer() }
+        stabilizer.addView(wifiStabilizerToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        root.addView(stabilizer)
+        addGap(root, 18)
+
+        // One glance telemetry. Details are grouped by execution stage, not scattered.
+        val telemetry = panel()
+        telemetry.addView(text("SYSTEM TELEMETRY", 10f, cyan, true))
+        addGap(telemetry, 10)
+        status.apply { textSize = 15f }
+        monitorIndicator = text("○  Network monitor  •  waiting", 12f, muted)
+        accessibilityIndicator = text("○  Portal accessibility  •  not enabled", 12f, muted)
+        replayIndicator = text("○  Portal replay  •  not configured", 12f, muted)
+        batteryIndicator = text("○  Background execution  •  check required", 12f, muted)
+        shizukuIndicator = text("○  System bridge  •  not connected", 12f, muted)
+        linkIntelligenceIndicator = text("LINK INTELLIGENCE  •  collecting", 11f, muted)
+        listOf(monitorIndicator, accessibilityIndicator, replayIndicator, batteryIndicator, shizukuIndicator).forEach {
+            it.setPadding(0, dp(5), 0, dp(5))
+            telemetry.addView(it)
         }
-        val internet = Button(this).apply {
-            text = "Open Android Internet controls"
-            setOnClickListener { Android14Workarounds.openInternetPanel(this@MainActivity) }
-        }
-        val runPolicy = Button(this).apply {
-            text = "Apply mobile-data policy now (ADB)"
-            setOnClickListener { requestMobileDataPolicy() }
-        }
-        val advanced = Button(this).apply {
-            text = "Set up Advanced System Access (Shizuku)"
-            setOnClickListener { showShizukuSetup() }
-        }
-        val portal = Button(this).apply {
-            text = "Enable captive-portal accessibility"
-            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        val recordPortal = Button(this).apply {
-            text = "Record login for this Wi-Fi"
-            setOnClickListener { requestPortalRecordingPermission() }
-        }
-        val stopPortalRecording = Button(this).apply {
-            text = "Stop recording and save login"
-            setOnClickListener { stopPortalRecording() }
-        }
-        val autoPortal = Button(this).apply {
-            text = "Enable automatic portal replay"
-            setOnClickListener { togglePortalAutoReplay() }
-        }
-        val clearPortal = Button(this).apply {
-            text = "Clear saved portal login"
-            setOnClickListener {
-                portalWorkflowStore.clearProfile()
-                Toast.makeText(this@MainActivity, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
-            }
-        }
-        root.addView(heading)
-        root.addView(subtitle)
-        root.addView(status)
-        root.addView(compatibility)
-        root.addView(systemAccess)
-        root.addView(start)
-        root.addView(stop)
-        root.addView(battery)
-        root.addView(background)
-        root.addView(internet)
-        root.addView(advanced)
-        root.addView(runPolicy)
-        root.addView(portal)
-        root.addView(recordPortal)
-        root.addView(stopPortalRecording)
-        root.addView(autoPortal)
-        root.addView(clearPortal)
-        setContentView(root)
+        addGap(telemetry, 5)
+        linkIntelligenceIndicator.setPadding(0, dp(8), 0, 0)
+        telemetry.addView(linkIntelligenceIndicator)
+        root.addView(telemetry)
+        addGap(root, 18)
+
+        section(root, "01", "Optional mobile-data fallback", "Secondary feature • disabled unless you explicitly enable it")
+        val connectivity = panel()
+        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
+        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
+        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
+        root.addView(connectivity)
+        addGap(root, 18)
+
+        section(root, "02", "System authorisation", "Optional Shizuku bridge for supported privileged operations")
+        val access = panel()
+        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
+        access.addView(systemAccess)
+        addGap(access, 12)
+        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
+        root.addView(access)
+        addGap(root, 18)
+
+        section(root, "03", "Captive portal automation", "Record once. Replay only on the saved Wi-Fi.")
+        val portalCard = panel()
+        portalCard.addView(text("PORTAL WORKFLOW", 11f, cyan, true))
+        portalCard.addView(text("Capture visible button interactions. Typed text and passwords are never recorded.", 12f, muted).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        addAction(portalCard, action("OPEN PORTAL RECORDER") { showPortalRecorderMenu() })
+        addAction(portalCard, action("STOP RECORDING  /  SAVE") { stopPortalRecording() })
+        addAction(portalCard, action("TOGGLE AUTOMATIC REPLAY") { togglePortalAutoReplay() }, 0)
+        root.addView(portalCard)
+        addGap(root, 18)
+
+        section(root, "04", "Diagnostics & device readiness", "Only required maintenance controls")
+        val diagnostics = panel()
+        compatibility = text("DEVICE READINESS\\nChecking background restrictions…", 12f, muted)
+        diagnostics.addView(compatibility)
+        addGap(diagnostics, 10)
+        addAction(diagnostics, action("OPTIMISE BACKGROUND EXECUTION") {
+            if (Android14Workarounds.batteryOptimizationIgnored(this@MainActivity)) {
+                Toast.makeText(this@MainActivity, "Background exemption is already active.", Toast.LENGTH_LONG).show()
+            } else Android14Workarounds.requestBatteryExemption(this@MainActivity)
+        })
+        addAction(diagnostics, action("RUN PORTAL SIMULATION") {
+            startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java))
+        }, 0)
+        root.addView(diagnostics)
+        addGap(root, 18)
+
+        root.addView(text("LOCAL CONTROL  •  NO CLOUD ACCOUNT REQUIRED", 9f, muted, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
+
+        setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         refreshCompatibility()
         refreshShizukuStatus()
+        refreshFeatureIndicators()
     }
 
     override fun onResume() {
         super.onResume()
         if (::compatibility.isInitialized) refreshCompatibility()
         if (::systemAccess.isInitialized) refreshShizukuStatus()
+        if (::monitorIndicator.isInitialized) {
+            refreshFeatureIndicators()
+            statusHandler.removeCallbacks(statusRefreshRunnable)
+            statusHandler.post(statusRefreshRunnable)
+        }
     }
 
+    override fun onPause() {
+        statusHandler.removeCallbacks(statusRefreshRunnable)
+        super.onPause()
+    }
+
+    private fun showPortalRecorderMenu() {
+        val steps = portalWorkflowStore.loadSteps()
+        val network = portalWorkflowStore.profileSsid ?: "No Wi-Fi profile saved"
+        val state = if (portalWorkflowStore.autoReplayEnabled) "Automatic replay: ON" else "Automatic replay: OFF"
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 8, 40, 8)
+        }
+        menu.addView(TextView(this).apply {
+            text = "Saved network: $network\nSaved interactions: ${steps.size}\n$state"
+            textSize = 14f
+            setTextColor(0xFF526777.toInt())
+            setPadding(0, 0, 0, 18)
+        })
+        lateinit var dialog: AlertDialog
+        fun addAction(label: String, action: () -> Unit) {
+            menu.addView(Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 8 })
+        }
+        addAction("Start a new recording") { requestPortalRecordingPermission() }
+        addAction("Toggle automatic replay") { togglePortalAutoReplay() }
+        addAction("Review saved interactions") { showPortalWorkflowReview() }
+        addAction("Clear saved workflow") {
+            portalWorkflowStore.clearProfile()
+            refreshFeatureIndicators()
+            Toast.makeText(this, "Saved portal workflow cleared.", Toast.LENGTH_LONG).show()
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Captive Portal Recorder")
+            .setView(menu)
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun showPortalWorkflowReview() {
+        val steps = portalWorkflowStore.loadSteps()
+        if (steps.isEmpty()) {
+            Toast.makeText(this, "No saved portal interactions to review.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val details = steps.mapIndexed { index, step ->
+            "${index + 1}. ${step.text.ifBlank { step.viewId.ifBlank { step.className } }}  •  wait ${step.delayMs} ms"
+        }.joinToString("\n")
+        AlertDialog.Builder(this)
+            .setTitle("Saved portal interactions")
+            .setMessage(details)
+            .setPositiveButton("Done", null)
+            .show()
+    }
 
     private fun requestPortalRecordingPermission() {
+        if (!isPortalAccessibilityEnabled()) {
+            AlertDialog.Builder(this)
+                .setTitle("Enable portal recorder access")
+                .setMessage("Maino needs its Accessibility Service enabled to display the floating recorder and observe portal button presses. No recording can happen until Android enables this service.")
+                .setPositiveButton("Open Accessibility settings") { _, _ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 23 &&
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQUEST_PORTAL_LOCATION)
             return
         }
         beginPortalRecording()
+    }
+
+    private fun isPortalAccessibilityEnabled(): Boolean {
+        val enabled = try {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        } catch (_: Exception) { null }
+        val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+        return enabled?.split(":")?.any { it.equals(serviceName, ignoreCase = true) } == true
     }
 
     private fun beginPortalRecording() {
@@ -215,20 +441,25 @@ class MainActivity : Activity() {
             return
         }
         portalWorkflowStore.autoReplayEnabled = false
+        portalWorkflowStore.recordingActive = false
+        portalWorkflowStore.recordingPaused = false
         portalWorkflowStore.recordingArmed = true
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_REFRESH_RECORDER).setPackage(packageName))
         AlertDialog.Builder(this)
-            .setTitle("Record captive-portal login")
-            .setMessage("The workflow is now armed for this Wi-Fi network only. Open its captive-portal sign-in page and complete the buttons once. Maino records button labels, view IDs and delays only. It does not record typed text or passwords. Return here and tap Stop recording and save login.")
-            .setPositiveButton("Open Internet controls") { _, _ ->
-                Android14Workarounds.openInternetPanel(this)
-            }
-            .setNegativeButton("Later", null)
+            .setTitle("Recorder ready")
+            .setMessage("The floating recorder is ready for this Wi-Fi network. Switch to the captive-portal sign-in page, then tap Start Recording on the floating panel. Maino records button labels, view IDs and delays only; typed text and passwords are excluded. Tap Stop & Save when finished.")
+            .setPositiveButton("Got it", null)
+            .setNegativeButton("Close", null)
             .show()
     }
 
     private fun stopPortalRecording() {
         portalWorkflowStore.recordingArmed = false
+        portalWorkflowStore.recordingActive = false
+        portalWorkflowStore.saveSteps(portalWorkflowStore.loadSteps())
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(packageName))
         val count = portalWorkflowStore.loadSteps().size
+        refreshFeatureIndicators()
         Toast.makeText(
             this,
             if (count > 0) "Saved $count portal button steps. Enable automatic replay when ready."
@@ -244,6 +475,7 @@ class MainActivity : Activity() {
             return
         }
         portalWorkflowStore.autoReplayEnabled = !portalWorkflowStore.autoReplayEnabled
+        refreshFeatureIndicators()
         Toast.makeText(
             this,
             if (portalWorkflowStore.autoReplayEnabled)
@@ -251,6 +483,142 @@ class MainActivity : Activity() {
             else "Automatic portal replay disabled.",
             Toast.LENGTH_LONG
         ).show()
+    }
+
+    private fun refreshFeatureIndicators() {
+        if (!::portalWorkflowStore.isInitialized) return
+        val monitorRunning = try {
+            val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
+        } catch (_: Exception) { status.text.toString().contains("Smart Stay Alive active") }
+        setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
+        monitorToggleButton?.text = if (monitorRunning) "SHUT DOWN MONITOR" else "INITIALISE MONITOR"
+        val smartDataEnabled = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+            .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        smartMobileDataToggle.text = if (smartDataEnabled) "DISABLE SMART FAILOVER" else "ENABLE SMART FAILOVER"
+        val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
+        val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+        val accessibilityOn = enabled?.split(":")?.any { it.equals(serviceName, true) } == true
+        setIndicator(accessibilityIndicator, accessibilityOn, "Portal accessibility", if (accessibilityOn) "service enabled" else "not enabled")
+        val steps = portalWorkflowStore.loadSteps().size
+        val replayOn = portalWorkflowStore.autoReplayEnabled && steps > 0
+        setIndicator(replayIndicator, replayOn, "Captive portal auto-replay", when { replayOn -> "enabled • $steps saved interactions"; steps > 0 -> "off • $steps interactions saved"; else -> "not configured" })
+        val batteryOn = Android14Workarounds.batteryOptimizationIgnored(this)
+        setIndicator(batteryIndicator, batteryOn, "Background survival", if (batteryOn) "battery exemption active" else "battery optimisation may restrict background work")
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val stabilizerEnabled = prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        wifiStabilizerToggle.text = if (stabilizerEnabled) "DISABLE WI-FI STABILISER" else "ENABLE WI-FI STABILISER"
+        wifiStabilizerToggle.setTextColor(if (stabilizerEnabled) 0xFF61D6A6.toInt() else 0xFF07131D.toInt())
+        val keepAliveResult = prefs.getString("wifi_keepalive_result", "WAITING") ?: "WAITING"
+        val keepAliveAction = prefs.getString("wifi_stabilizer_action", "WAIT_FOR_NETWORK") ?: "WAIT_FOR_NETWORK"
+        val keepAliveFailures = prefs.getInt("wifi_keepalive_failure_streak", 0)
+        val keepAliveAge = prefs.getLong("wifi_keepalive_last_elapsed", 0L)
+        val keepAliveAgeText = if (keepAliveAge > 0L)
+            "${((android.os.SystemClock.elapsedRealtime() - keepAliveAge).coerceAtLeast(0L) / 1000L)}s ago"
+            else "not yet run"
+        wifiStabilizerStatus.text = buildString {
+            append(if (stabilizerEnabled) "ACTIVE" else "STANDBY").append(" • ")
+            append(prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN").append("\n")
+            append("Last Wi-Fi probe: ").append(keepAliveResult.replace('_', ' ')).append(" • ").append(keepAliveAgeText)
+            append("\nRecovery assessment: ").append(keepAliveAction.replace('_', ' '))
+            append(" • failure streak ").append(keepAliveFailures)
+            val radioResult = prefs.getString("wifi_radio_recovery_result", "WAITING") ?: "WAITING"
+            val shizukuGranted = prefs.getBoolean("shizuku_permission_granted", false)
+            val shizukuBridgeReady = prefs.getBoolean("user_service_bound", false)
+            append("\nRadio recovery: ")
+            append(when {
+                radioResult == "VERIFIED" -> "last radio cycle verified"
+                radioResult == "IN_PROGRESS" -> "radio cycle in progress"
+                radioResult == "SHIZUKU_AUTHORIZATION_REQUIRED" -> "Shizuku authorisation required"
+                radioResult == "SHIZUKU_BRIDGE_CONNECTING" -> "Shizuku bridge connecting"
+                radioResult == "CIRCUIT_BREAKER_OPEN" -> "reset limit reached • inspect router/upstream"
+                shizukuBridgeReady -> "armed • max 2 radio cycles per 30 minutes"
+                shizukuGranted -> "Shizuku bridge connecting"
+                else -> "requires Shizuku authorisation"
+            })
+        }
+        wifiStabilizerStatus.setTextColor(if (stabilizerEnabled) 0xFF61D6A6.toInt() else 0xFF8FA3B8.toInt())
+        val appInstalled = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) { false }
+        val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
+        val permissionGranted = binderReady && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val bridgeLoading = prefs.getBoolean("user_service_loading", false)
+        val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
+        val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val policyTarget = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
+        val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
+        val smartMobileDataEnabled = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        val dataControllerActive = smartMobileDataEnabled && monitorRunning && bridgeBound && policyConfirmed
+        smartMobileDataToggle.text = if (smartMobileDataEnabled) "Smart Mobile Data: ON" else "Smart Mobile Data: OFF"
+        smartMobileDataToggle.setTextColor(if (smartMobileDataEnabled) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
+        val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
+        val rssi = prefs.getInt("wifi_rssi_dbm", -127)
+        val signalQuality = prefs.getString("wifi_signal_quality", "UNKNOWN") ?: "UNKNOWN"
+        val linkSpeed = prefs.getInt("wifi_link_speed_mbps", -1)
+        val band = prefs.getString("wifi_band", "unknown band") ?: "unknown band"
+        val defaultRoute = prefs.getString("default_route_transport", "UNKNOWN") ?: "UNKNOWN"
+        val transition = prefs.getString("last_wifi_transition", "No transition recorded") ?: "No transition recorded"
+        val graceRemaining = prefs.getLong("link_grace_remaining_ms", -1L)
+        val healthScore = prefs.getInt("wifi_health_score", -1)
+        val healthTrend = prefs.getString("wifi_health_trend", "INSUFFICIENT_DATA") ?: "INSUFFICIENT_DATA"
+        val healthSamples = prefs.getInt("wifi_health_sample_count", 0)
+        val weakPercent = prefs.getInt("wifi_health_weak_percent", 0)
+        val unvalidatedPercent = prefs.getInt("wifi_health_unvalidated_percent", 0)
+        val recoveryAction = prefs.getString("recovery_action", "OBSERVE") ?: "OBSERVE"
+        val recoverySeverity = prefs.getString("recovery_severity", "INFO") ?: "INFO"
+        val recoveryReason = prefs.getString("recovery_reason", "Waiting for network telemetry") ?: "Waiting for network telemetry"
+        val recoveryStreak = prefs.getInt("recovery_failure_streak", 0)
+        val recoveryCooldown = prefs.getLong("recovery_cooldown_remaining_ms", 0L)
+        linkIntelligenceIndicator.text = buildString {
+            append("LIVE LINK INTELLIGENCE\n")
+            append("Wi-Fi state: ").append(wifiState).append("\n")
+            append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\n")
+            append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\n")
+            append("Android default route: ").append(defaultRoute.replace('_', ' ')).append(" (route only; not an internet test)\n")
+            append("Rolling link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
+                .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\n")
+            append("History: ").append(healthSamples).append("/288 samples • weak signal ")
+                .append(weakPercent).append("% • not validated ").append(unvalidatedPercent).append("%\n")
+            append("Last transition: ").append(transition)
+            append("\nADAPTIVE RECOVERY: ").append(recoveryAction.replace('_', ' '))
+                .append(" • ").append(recoverySeverity.lowercase())
+                .append(" • failure streak ").append(recoveryStreak)
+            append("\nNext step: ").append(recoveryReason)
+            if (recoveryCooldown > 0L) append("\nRecovery cooldown: ").append((recoveryCooldown + 999L) / 1000L).append(" s")
+            if (graceRemaining >= 0L) append("\nFallback grace: ").append((graceRemaining + 999L) / 1000L).append(" s")
+        }
+        shizukuIndicator.text = buildString {
+            append(if (appInstalled) "✓" else "✕").append(" Shizuku app installed\n")
+            append(if (binderReady) "✓" else "✕").append(" Shizuku service running\n")
+            append(if (permissionGranted) "✓" else "✕").append(" Maino permission granted\n")
+            append(when {
+                bridgeBound -> "✓ UserService loaded and connected"
+                bridgeLoading -> "◷ UserService loading…"
+                else -> "✕ UserService: $bridgeState"
+            }).append("\n")
+            append(if (monitorRunning) "✓" else "✕").append(" Network monitor running\n")
+            append(if (dataControllerActive) "✓" else "✕")
+                .append(" Smart Mobile Data: ").append(if (smartMobileDataEnabled) "ENABLED" else "DISABLED")
+                .append(" • controller ").append(if (dataControllerActive) "ARMED" else "NOT READY")
+                .append("\nMobile-data target: ").append(policyTarget)
+                .append("\nAndroid default route: ").append(defaultRoute.replace('_', ' '))
+                .append("\nSwitch read-back: ")
+                .append(if (policyConfirmed) policy else "PENDING / NOT CONFIRMED")
+        }
+        shizukuIndicator.setTextColor(
+            if (dataControllerActive && binderReady && permissionGranted) 0xFF16834A.toInt()
+            else 0xFF9A6500.toInt()
+        )
+    }
+
+    private fun setIndicator(view: TextView, active: Boolean, label: String, detail: String) {
+        view.text = (if (active) "●" else "○") + "  " + label + "  •  " + detail
+        view.setTextColor(if (active) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
     }
 
     private fun refreshCompatibility() {
@@ -263,17 +631,34 @@ class MainActivity : Activity() {
     }
 
     private fun refreshShizukuStatus() {
+        val installed = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) { false }
         val binderReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
-        if (!binderReady) {
-            systemAccess.text = "ADVANCED SYSTEM ACCESS\nShizuku service not running. Pair/start Shizuku through Wireless debugging."
-            return
-        }
-        val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
-        val uid = try { Shizuku.getUid() } catch (_: Exception) { -1 }
-        systemAccess.text = if (granted) {
-            "ADVANCED SYSTEM ACCESS\n✓ Shizuku connected • UID $uid • permission granted\nSupported privileged actions can now be enabled."
-        } else {
-            "ADVANCED SYSTEM ACCESS\nShizuku connected • permission not yet granted\nTap setup and authorise Maino WiFi Pilot."
+        val granted = binderReady && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { false }
+        val uid = if (binderReady) try { Shizuku.getUid() } catch (_: Exception) { -1 } else -1
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val bridgeState = prefs.getString("bridge_state", "NOT_STARTED") ?: "NOT_STARTED"
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val policy = prefs.getString("mobile_data_policy", "NOT_APPLIED") ?: "NOT_APPLIED"
+        val target = prefs.getString("mobile_data_target", "UNKNOWN") ?: "UNKNOWN"
+        val confirmed = prefs.getBoolean("mobile_data_confirmed", false)
+        systemAccess.text = buildString {
+            append("ADVANCED SYSTEM ACCESS\n")
+            append(if (installed) "✓" else "✕").append(" Shizuku app: ")
+                .append(if (installed) "installed" else "NOT INSTALLED").append("\n")
+            append(if (binderReady) "✓" else "✕").append(" Shizuku daemon: ")
+                .append(if (binderReady) "running" else "NOT RUNNING").append("\n")
+            append(if (granted) "✓" else "✕").append(" Maino permission: ")
+                .append(if (granted) "granted" else "NOT GRANTED").append("\n")
+            append(if (bridgeBound) "✓" else "◷").append(" Privileged UserService: ")
+                .append(if (bridgeBound) "LOADED • UID $uid" else bridgeState).append("\n")
+            append("Mobile-data target: ").append(target).append("\n")
+            append(if (confirmed) "✓" else "◷").append(" Mobile-data switch read-back: ")
+                .append(if (confirmed) policy else "PENDING / NOT CONFIRMED")
         }
     }
 
@@ -284,27 +669,84 @@ class MainActivity : Activity() {
             startService(intent)
         }
     }
-    private fun requestMobileDataPolicy() {
-        pendingPolicyRun = true
-        bindPrivilegedService()
+    private fun toggleWifiStabilizer() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        if (enabled && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingWifiStabilizerPermission = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        prefs.edit().putBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, enabled).apply()
+        if (enabled && !isMonitorRunning()) {
+            startMonitor()
+        } else if (isMonitorRunning()) {
+            startService(Intent(this, NetworkWatchService::class.java)
+                .setAction(NetworkWatchService.ACTION_WIFI_STABILIZER_CHANGED))
+        }
+        Toast.makeText(this,
+            if (enabled) "Wi-Fi stabiliser enabled. Keep-alive checks are bound to Wi-Fi only."
+            else "Wi-Fi stabiliser disabled. Existing Wi-Fi monitoring remains available.",
+            Toast.LENGTH_LONG).show()
+        refreshFeatureIndicators()
+    }
+
+    private fun toggleSmartMobileData() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        prefs.edit().putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, enabled).apply()
+        if (enabled) {
+            Toast.makeText(this, "Smart Mobile Data enabled. Starting network monitoring if needed.", Toast.LENGTH_LONG).show()
+            if (!isMonitorRunning()) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    pendingSmartMobileDataPermission = true
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                } else {
+                    pendingSmartMobileDataPermission = false
+                    startMonitor()
+                }
+            } else {
+                startService(Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_SMART_MOBILE_DATA_CHANGED))
+            }
+        } else {
+            Toast.makeText(this, "Smart Mobile Data disabled. Maino will leave the mobile-data switch unchanged.", Toast.LENGTH_LONG).show()
+            if (isMonitorRunning()) {
+                startService(Intent(this, NetworkWatchService::class.java).setAction(NetworkWatchService.ACTION_SMART_MOBILE_DATA_CHANGED))
+            }
+        }
+        refreshFeatureIndicators()
+        refreshShizukuStatus()
+    }
+
+    private fun showPhoneMacInstructions() {
+        AlertDialog.Builder(this)
+            .setTitle("Use the phone's factory MAC address")
+            .setMessage(
+                "Android controls MAC randomization per saved Wi-Fi network. Open Wi-Fi settings, select the connected network, open Privacy / MAC address type, then choose Use device MAC (wording varies by HONOR software).\n\n" +
+                "Maino cannot silently force this setting on Android 14: changing an existing network's MAC policy requires privileged Wi-Fi configuration permissions that Shizuku shell access does not normally grant. This button opens system settings so you can apply the supported device setting."
+            )
+            .setPositiveButton("Open Wi-Fi settings") { _, _ -> startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun bindPrivilegedService() {
         val ready = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
         if (!ready) {
             Toast.makeText(this, "Start Shizuku via Wireless debugging first.", Toast.LENGTH_LONG).show()
-            pendingPolicyRun = false
             refreshShizukuStatus()
             return
         }
         val granted = try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
         if (!granted) {
             try { Shizuku.requestPermission(REQUEST_SHIZUKU) }
-            catch (_: Throwable) { pendingPolicyRun = false }
+            catch (_: Throwable) { }
             return
         }
         if (privilegedService != null) {
-            executeMobileDataPolicy()
+            if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) executeMobileDataPolicy()
             return
         }
         if (!userServiceBinding) {
@@ -312,14 +754,14 @@ class MainActivity : Activity() {
             try { Shizuku.bindUserService(userServiceArgs, userServiceConnection) }
             catch (t: Throwable) {
                 userServiceBinding = false
-                pendingPolicyRun = false
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nCould not start UserService: ${t.message}"
             }
         }
     }
 
     private fun executeMobileDataPolicy() {
-        val service = privilegedService ?: run { pendingPolicyRun = true; bindPrivilegedService(); return }
+        if (!getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)) return
+        val service = privilegedService ?: run { bindPrivilegedService(); return }
         val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val validatedWifi = connectivity.allNetworks.any { network ->
             val caps = connectivity.getNetworkCapabilities(network)
@@ -380,10 +822,41 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun isMonitorRunning(): Boolean = try {
+        val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
+    } catch (_: Exception) {
+        status.text.toString().contains("Smart Stay Alive active")
+    }
+
+    private fun stopMonitor() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val smartMobileDataWasEnabled = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        prefs.edit()
+            .putBoolean("monitor_enabled", false)
+            .putBoolean("monitor_restore_pending", false)
+            .putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+            .apply()
+        stopService(Intent(this, NetworkWatchService::class.java))
+        status.text = if (smartMobileDataWasEnabled) {
+            "● Smart Stay Alive stopped\nSmart Mobile Data automation was also disabled."
+        } else {
+            "● Smart Stay Alive stopped\nMonitoring is off. Other configured features remain available."
+        }
+        refreshFeatureIndicators()
+        refreshShizukuStatus()
+    }
+
     private fun startMonitor() {
+        getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+            .putBoolean("monitor_enabled", true)
+            .putBoolean("monitor_restore_pending", false)
+            .remove("monitor_restore_error")
+            .apply()
         val intent = Intent(this, NetworkWatchService::class.java)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         status.text = "● Smart Stay Alive active\nMonitoring Wi-Fi and validated internet separately."
+        refreshFeatureIndicators()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -393,9 +866,29 @@ class MainActivity : Activity() {
         } else if (requestCode == REQUEST_PORTAL_LOCATION) {
             Toast.makeText(this, "Location permission is required to bind the workflow to the current Wi-Fi SSID.", Toast.LENGTH_LONG).show()
         } else if (requestCode == REQUEST_NOTIFICATIONS && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (pendingWifiStabilizerPermission) {
+                pendingWifiStabilizerPermission = false
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, true).apply()
+            }
+            pendingSmartMobileDataPermission = false
             startMonitor()
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
-            Toast.makeText(this, "Allow notifications to see persistent monitoring status.", Toast.LENGTH_LONG).show()
+            pendingWifiStabilizerPermission = false
+            val smartFeatureWasWaiting = pendingSmartMobileDataPermission ||
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+                    .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+            pendingSmartMobileDataPermission = false
+            if (smartFeatureWasWaiting) {
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+                    .apply()
+                Toast.makeText(this, "Smart Mobile Data remains OFF because monitoring notifications were not allowed.", Toast.LENGTH_LONG).show()
+                refreshFeatureIndicators()
+                refreshShizukuStatus()
+            } else {
+                Toast.makeText(this, "Allow notifications to see persistent monitoring status.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

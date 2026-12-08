@@ -5,7 +5,7 @@ package za.co.wifipilot.ai
  * associated. Mobile data is held in its current state for a short grace
  * interval, then enabled if validated Wi-Fi has not returned.
  */
-internal class SmartLinkGuard(private val gracePeriodMs: Long = 10_000L) {
+internal class SmartLinkGuard(private val gracePeriodMs: Long = 15_000L) {
     enum class Action { DISABLE_MOBILE_DATA, WAIT, ENABLE_MOBILE_DATA, KEEP_CURRENT }
 
     private var fallbackDeadlineMs: Long? = null
@@ -26,7 +26,7 @@ internal class SmartLinkGuard(private val gracePeriodMs: Long = 10_000L) {
         if (mobileDataFallbackDue) return Action.KEEP_CURRENT
 
         if (fallbackDeadlineMs == null) {
-            fallbackDeadlineMs = nowMs + gracePeriodMs
+            fallbackDeadlineMs = if (nowMs > Long.MAX_VALUE - gracePeriodMs) Long.MAX_VALUE else nowMs + gracePeriodMs
         }
 
         if (nowMs >= (fallbackDeadlineMs ?: Long.MAX_VALUE)) {

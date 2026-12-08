@@ -14,4 +14,14 @@ internal object MobileDataPolicyGate {
     } else {
         fallbackDue && currentWifiState != SmartConnectivityPolicy.WifiState.INTERNET_OK
     }
+
+    /**
+     * Re-validates a completed command before its result is accepted as current.
+     * The same state gate applies, but the second check occurs after privileged IPC.
+     */
+    fun shouldAcceptResult(
+        requestedWifiValidated: Boolean,
+        currentWifiState: SmartConnectivityPolicy.WifiState,
+        fallbackDue: Boolean
+    ): Boolean = shouldExecute(requestedWifiValidated, currentWifiState, fallbackDue)
 }

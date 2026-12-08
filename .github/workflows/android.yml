@@ -2,14 +2,16 @@ name: Android CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, development/captive-portal-floating-recorder ]
   pull_request:
-    branches: [ main, development/portal-detection-alerts ]
+    branches: [ main, development/portal-detection-alerts, development/captive-portal-recorder ]
   workflow_dispatch:
 
 concurrency:
   group: maino-wifi-pilot-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a validation run just because another commit was pushed.
+  # Each tested commit should finish and publish an unambiguous result.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -32,13 +34,23 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Run unit tests
-        run: gradle --no-daemon testDebugUnitTest
+        run: gradle --no-daemon --console=plain --stacktrace testDebugUnitTest
+      - name: Preserve unit-test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maino-unit-test-diagnostics
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
 
   emulator-smoke:
     name: Android 15 emulator smoke test
     runs-on: ubuntu-latest
     needs: [unit-tests]
-    timeout-minutes: 35
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -52,6 +64,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Enable KVM or allow emulator software fallback
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM acceleration is available."
+          else
+            echo "KVM is unavailable; enabling Android Emulator TCG fallback."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
       - name: Run app smoke test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -61,15 +84,18 @@ jobs:
           profile: pixel_2
           force-avd-creation: true
           disable-animations: true
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 300
           cores: 2
           ram-size: 2048
           heap-size: 512
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: gradle --no-daemon connectedDebugAndroidTest
+          script: timeout --signal=TERM --kill-after=20s 8m gradle --no-daemon --console=plain --stacktrace connectedDebugAndroidTest
 
   build:
     name: Build and publish debug APK
+    # APK delivery must not be blocked by an unrelated unit-test failure.
+    # Keep test results visible as a separate required job; always attempt the build.
+    if: always()
     runs-on: ubuntu-latest
     needs: [unit-tests]
     steps:

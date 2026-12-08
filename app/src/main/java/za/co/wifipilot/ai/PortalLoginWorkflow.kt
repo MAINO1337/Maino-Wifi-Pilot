@@ -8,7 +8,15 @@ internal data class PortalClickStep(
     val delayMs: Long,
     val viewId: String,
     val text: String,
-    val className: String
+    val className: String,
+    val xNorm: Float = -1f,
+    val yNorm: Float = -1f,
+    val xPx: Int = -1,
+    val yPx: Int = -1,
+    val screenWidthPx: Int = -1,
+    val screenHeightPx: Int = -1,
+    val displayRotation: Int = -1,
+    val coordinateSource: String = "bounds"
 )
 
 internal object PortalWorkflowCodec {
@@ -20,7 +28,15 @@ internal object PortalWorkflowCodec {
             step.delayMs.coerceIn(0L, 30_000L).toString(),
             encodeField(step.viewId),
             encodeField(step.text),
-            encodeField(step.className)
+            encodeField(step.className),
+            step.xNorm.toString(),
+            step.yNorm.toString(),
+            step.xPx.toString(),
+            step.yPx.toString(),
+            step.screenWidthPx.toString(),
+            step.screenHeightPx.toString(),
+            step.displayRotation.toString(),
+            step.coordinateSource
         ).joinToString("|")
     }
 
@@ -28,8 +44,10 @@ internal object PortalWorkflowCodec {
         .filter { it.isNotBlank() }
         .take(MAX_STEPS)
         .mapNotNull { line ->
-            val fields = line.split("|")
-            if (fields.size != 4) return@mapNotNull null
+            // A positive limit preserves trailing empty selector fields in legacy rows
+            // such as "0|||" and in newly encoded rows with empty metadata.
+            val fields = line.split("|", ignoreCase = false, limit = 12)
+            if (fields.size !in setOf(4, 5, 6, 12)) return@mapNotNull null
             val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
             if (delay < 0L) return@mapNotNull null
             try {
@@ -37,7 +55,15 @@ internal object PortalWorkflowCodec {
                     delayMs = delay.coerceAtMost(30_000L),
                     viewId = decodeField(fields[1]),
                     text = decodeField(fields[2]),
-                    className = decodeField(fields[3])
+                    className = decodeField(fields[3]),
+                    xNorm = fields.getOrNull(4)?.toFloatOrNull() ?: -1f,
+                    yNorm = fields.getOrNull(5)?.toFloatOrNull() ?: -1f,
+                    xPx = fields.getOrNull(6)?.toIntOrNull() ?: -1,
+                    yPx = fields.getOrNull(7)?.toIntOrNull() ?: -1,
+                    screenWidthPx = fields.getOrNull(8)?.toIntOrNull() ?: -1,
+                    screenHeightPx = fields.getOrNull(9)?.toIntOrNull() ?: -1,
+                    displayRotation = fields.getOrNull(10)?.toIntOrNull() ?: -1,
+                    coordinateSource = fields.getOrNull(11) ?: "bounds"
                 )
             } catch (_: IllegalArgumentException) {
                 null
@@ -64,9 +90,18 @@ internal class PortalWorkflowStore(context: Context) {
         get() = prefs.getBoolean(KEY_RECORDING, false)
         set(value) { prefs.edit().putBoolean(KEY_RECORDING, value).apply() }
 
+    /** Armed means the floating panel is ready; active means the user tapped Start Recording. */
+    var recordingActive: Boolean
+        get() = prefs.getBoolean(KEY_RECORDING_ACTIVE, false)
+        set(value) { prefs.edit().putBoolean(KEY_RECORDING_ACTIVE, value).apply() }
+
     var autoReplayEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_REPLAY, false)
         set(value) { prefs.edit().putBoolean(KEY_AUTO_REPLAY, value).apply() }
+
+    var recordingPaused: Boolean
+        get() = prefs.getBoolean(KEY_RECORDING_PAUSED, false)
+        set(value) { prefs.edit().putBoolean(KEY_RECORDING_PAUSED, value).apply() }
 
     var profileSsid: String?
         get() = prefs.getString(KEY_SSID, null)
@@ -75,7 +110,7 @@ internal class PortalWorkflowStore(context: Context) {
     fun bindProfileToCurrentWifi(context: Context): Boolean {
         val ssid = currentSsid(context) ?: return false
         profileSsid = ssid
-        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
+        prefs.edit().putString(KEY_STEPS, "").putBoolean(KEY_RECORDING, false).putBoolean(KEY_RECORDING_ACTIVE, false).putBoolean(KEY_RECORDING_PAUSED, false).putBoolean(KEY_AUTO_REPLAY, false).apply()
         return true
     }
 
@@ -94,6 +129,8 @@ internal class PortalWorkflowStore(context: Context) {
         prefs.edit()
             .putString(KEY_STEPS, PortalWorkflowCodec.encode(steps.take(PortalWorkflowCodec.MAX_STEPS)))
             .putBoolean(KEY_RECORDING, false)
+            .putBoolean(KEY_RECORDING_ACTIVE, false)
+            .putBoolean(KEY_RECORDING_PAUSED, false)
             .apply()
     }
 
@@ -107,6 +144,8 @@ internal class PortalWorkflowStore(context: Context) {
     companion object {
         private const val PREFS = "portal_login_workflow"
         private const val KEY_RECORDING = "recording_armed"
+        private const val KEY_RECORDING_ACTIVE = "recording_active"
+        private const val KEY_RECORDING_PAUSED = "recording_paused"
         private const val KEY_AUTO_REPLAY = "auto_replay"
         private const val KEY_SSID = "profile_ssid"
         private const val KEY_STEPS = "click_steps"
