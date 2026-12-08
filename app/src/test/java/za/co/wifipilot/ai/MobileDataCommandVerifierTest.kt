@@ -84,4 +84,40 @@ class MobileDataCommandVerifierTest {
     @Test fun telephonyReadbackReportsConflictingValues() {
         assertEquals("CONFLICTING", MobileDataCommandVerifier.telephonyReadback("mDataEnabled=true mDataEnabled=false"))
     }
+
+    @Test fun multiSimReadbackUsesTheDefaultPhoneInsteadOfCombiningBothSims() {
+        val dump = "mIsDataEnabled=[true, false]\nmDefaultPhoneId=0"
+        assertEquals("ON", MobileDataCommandVerifier.telephonyReadback(dump))
+    }
+
+    @Test fun multiSimReadbackCanSelectTheSecondDefaultPhone() {
+        val dump = "mIsDataEnabled=[true, false]\nmDefaultPhoneId=1"
+        assertEquals("OFF", MobileDataCommandVerifier.telephonyReadback(dump))
+    }
+
+    @Test fun multiSimReadbackFailsClosedWhenDefaultPhoneIndexIsMissing() {
+        assertEquals(
+            "CONFLICTING",
+            MobileDataCommandVerifier.telephonyReadback("mIsDataEnabled=[true, false]")
+        )
+    }
+
+    @Test fun multiSimReadbackFailsClosedWhenDefaultPhoneIndexIsOutOfRange() {
+        assertEquals(
+            "CONFLICTING",
+            MobileDataCommandVerifier.telephonyReadback(
+                "mIsDataEnabled=[true, false]\nmDefaultPhoneId=2"
+            )
+        )
+    }
+
+    @Test fun malformedMultiSimArrayDoesNotFallBackToAnUnrelatedGlobalField() {
+        assertEquals(
+            "CONFLICTING",
+            MobileDataCommandVerifier.telephonyReadback(
+                "mIsDataEnabled=[true, unknown]\nmDefaultPhoneId=0\nmDataEnabled=true"
+            )
+        )
+    }
+
 }
