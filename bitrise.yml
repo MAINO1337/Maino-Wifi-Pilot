@@ -3,6 +3,72 @@ default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
 project_type: android
 
 workflows:
+  build_apk:
+    title: Maino WiFi Pilot - Build installable debug APK
+    steps:
+    - git-clone@8: {}
+    - set-java-version@1:
+        inputs:
+        - set_java_version: '17'
+    - script@1:
+        title: Install Gradle and Android SDK; assemble debug APK
+        inputs:
+        - content: |
+            set -euo pipefail
+
+            cd "$BITRISE_SOURCE_DIR"
+
+            GRADLE_VERSION="8.9"
+            GRADLE_DIR="$BITRISE_SOURCE_DIR/.bitrise/gradle-$GRADLE_VERSION"
+            mkdir -p "$BITRISE_SOURCE_DIR/.bitrise"
+
+            if [ ! -x "$GRADLE_DIR/bin/gradle" ]; then
+              curl --fail --location --retry 3 \
+                "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
+                --output "$BITRISE_SOURCE_DIR/.bitrise/gradle-$GRADLE_VERSION-bin.zip"
+              unzip -q "$BITRISE_SOURCE_DIR/.bitrise/gradle-$GRADLE_VERSION-bin.zip" -d "$BITRISE_SOURCE_DIR/.bitrise"
+            fi
+
+            export GRADLE_HOME="$GRADLE_DIR"
+            export PATH="$GRADLE_HOME/bin:$PATH"
+            envman add --key GRADLE_HOME --value "$GRADLE_HOME"
+            envman add --key PATH --value "$PATH"
+
+            SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+            if [ -z "$SDK_ROOT" ]; then
+              echo "ANDROID_HOME/ANDROID_SDK_ROOT is not set on this build machine."
+              exit 1
+            fi
+
+            SDKMANAGER="$(command -v sdkmanager || true)"
+            if [ -z "$SDKMANAGER" ]; then
+              SDKMANAGER="$(find "$SDK_ROOT" -type f -name sdkmanager -path '*/bin/*' -print -quit)"
+            fi
+            if [ -z "$SDKMANAGER" ]; then
+              echo "Could not locate Android sdkmanager under $SDK_ROOT."
+              exit 1
+            fi
+
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" --install \
+              "platform-tools" \
+              "platforms;android-35" \
+              "build-tools;35.0.0"
+
+            gradle --no-daemon --console=plain --stacktrace clean assembleDebug
+
+            APK="$BITRISE_SOURCE_DIR/app/build/outputs/apk/debug/app-debug.apk"
+            if [ ! -s "$APK" ]; then
+              echo "Expected APK was not created: $APK"
+              exit 1
+            fi
+
+            mkdir -p "$BITRISE_DEPLOY_DIR"
+            cp "$APK" "$BITRISE_DEPLOY_DIR/Maino-WiFi-Pilot-debug.apk"
+            ls -lh "$BITRISE_DEPLOY_DIR/Maino-WiFi-Pilot-debug.apk"
+    - deploy-to-bitrise-io@2: {}
+
+  primary:
   primary:
     title: Maino WiFi Pilot - Full Android validation
     steps:
@@ -108,6 +174,6 @@ workflows:
 
 trigger_map:
 - push_branch: development/captive-portal-floating-recorder
-  workflow: primary
+  workflow: build_apk
 - pull_request_target_branch: development/captive-portal-recorder
   workflow: primary
