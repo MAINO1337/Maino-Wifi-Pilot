@@ -474,7 +474,10 @@ class MainActivity : Activity() {
             manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
         } catch (_: Exception) { status.text.toString().contains("Smart Stay Alive active") }
         setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
-        monitorToggleButton?.text = if (monitorRunning) "Stop Smart Stay Alive" else "Start Smart Stay Alive"
+        monitorToggleButton?.text = if (monitorRunning) "SHUT DOWN MONITOR" else "INITIALISE MONITOR"
+        val smartDataEnabled = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+            .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        smartMobileDataToggle.text = if (smartDataEnabled) "DISABLE SMART FAILOVER" else "ENABLE SMART FAILOVER"
         val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
         val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
         val accessibilityOn = enabled?.split(":")?.any { it.equals(serviceName, true) } == true
