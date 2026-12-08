@@ -14,6 +14,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import java.net.HttpURLConnection
+import java.net.URL
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -44,6 +46,9 @@ class NetworkWatchService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val linkGuard = SmartLinkGuard(GRACE_PERIOD_MS)
     private val wifiNetworks = ConcurrentHashMap<Network, SmartConnectivityPolicy.WifiState>()
+    // One bounded, network-bound HTTP probe per Wi-Fi Network. It never falls back to cellular.
+    private val portalProbeExecutor = Executors.newFixedThreadPool(2)
+    private val portalProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
 
     private val dataFallbackRunnable = Runnable {
         scheduleMobileDataPolicy()
@@ -127,14 +132,45 @@ class NetworkWatchService : Service() {
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            wifiNetworks[network] = when {
+            val state = when {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ->
                     SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ->
                     SmartConnectivityPolicy.WifiState.INTERNET_OK
                 else -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             }
+            wifiNetworks[network] = state
             recomputeWifiState()
+            if (state == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                probeForCaptivePortal(network)
+            }
+        }
+    }
+
+    /**
+     * Fallback portal detector adapted from established captive-portal clients:
+     * issue a tiny HTTP 204 probe on the specific Wi-Fi Network. Network.openConnection
+     * pins the socket to that network, so mobile-data routing cannot produce a false pass.
+     * Only redirects/intercepted responses promote the link to CAPTIVE_PORTAL; a 204
+     * never overrides Android's own VALIDATED capability.
+     */
+    private fun probeForCaptivePortal(network: Network) {
+        if (!portalProbeInFlight.add(network)) return
+        portalProbeExecutor.execute {
+            try {
+                val result = CaptivePortalProbe.probe(network)
+                if (result == CaptivePortalProbe.Result.CAPTIVE_PORTAL &&
+                    wifiNetworks.containsKey(network) &&
+                    wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    wifiNetworks[network] = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                    recomputeWifiState()
+                }
+            } catch (_: Throwable) {
+                // A timeout, DNS failure or blocked probe is inconclusive; Android's
+                // NetworkCapabilities remains the source of truth in that case.
+            } finally {
+                portalProbeInFlight.remove(network)
+            }
         }
     }
 
@@ -595,6 +631,8 @@ class NetworkWatchService : Service() {
             try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Throwable) { }
         }
         policyExecutor.shutdownNow()
+        portalProbeExecutor.shutdownNow()
+        portalProbeInFlight.clear()
         if (defaultRegistered) {
             try { connectivity.unregisterNetworkCallback(defaultCallback) } catch (_: Exception) { }
             defaultRegistered = false
