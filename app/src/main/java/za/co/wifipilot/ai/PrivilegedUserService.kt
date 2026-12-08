@@ -13,7 +13,9 @@ class PrivilegedUserService : IUserService.Stub() {
         val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
         val sdk = runCommand("/system/bin/getprop", "ro.build.version.sdk")
         val mobile = runCommand("/system/bin/settings", "get", "global", "mobile_data")
-        return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile"
+        val telephony = runCommand("/system/bin/dumpsys", "telephony.registry")
+        val telephonyState = MobileDataCommandVerifier.telephonyReadback(telephony)
+        return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile; telephony_readback=$telephonyState"
     }
 
     override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String =
@@ -25,19 +27,22 @@ class PrivilegedUserService : IUserService.Stub() {
         val shouldEnable = enabled
         val action = if (shouldEnable) "enable" else "disable"
         val expected = if (shouldEnable) "1" else "0"
-        // Keep the legacy global toggle and the telephony service state in sync.
-        // Some OEM builds update the subscription state through svc but leave
-        // the global compatibility setting stale (or vice versa).
-        val settingWrite = runCommand("/system/bin/settings", "put", "global", "mobile_data", expected)
+        // svc is the actual telephony control path. The global setting is retained
+        // as a compatibility fallback, but is not trusted when dumpsys exposes a
+        // contradictory per-subscription user-data state.
         val command = runCommand("/system/bin/svc", "data", action)
+        val settingWrite = runCommand("/system/bin/settings", "put", "global", "mobile_data", expected)
         val setting = runCommand("/system/bin/settings", "get", "global", "mobile_data")
-        val verified = MobileDataCommandVerifier.isConfirmed(expected, settingWrite, command, setting)
+        val telephony = runCommand("/system/bin/dumpsys", "telephony.registry")
+        val telephonyState = MobileDataCommandVerifier.telephonyReadback(telephony)
+        val verified = MobileDataCommandVerifier.isConfirmed(expected, settingWrite, command, setting, telephony)
         return buildString {
             append("uid=").append(uid)
             append("; requested_mobile_data=").append(if (shouldEnable) "ON" else "OFF")
             append("; settings_write=").append(settingWrite.ifBlank { "(no output)" })
             append("; svc_data_output=").append(command.ifBlank { "(no output)" })
             append("; mobile_data_setting=").append(setting.ifBlank { "(empty)" })
+            append("; telephony_readback=").append(telephonyState)
             append("; setting_readback=").append(if (verified) "MATCH" else "NOT_CONFIRMED")
             if (!verified) append("; device may use per-subscription state or deny the operation")
         }
@@ -87,7 +92,7 @@ class PrivilegedUserService : IUserService.Stub() {
 
     companion object {
         private const val COMMAND_TIMEOUT_MS = 5_000L
-        private const val MAX_COMMAND_OUTPUT_CHARS = 1_000
+        private const val MAX_COMMAND_OUTPUT_CHARS = 16_000
     }
 
     override fun destroy() { System.exit(0) }

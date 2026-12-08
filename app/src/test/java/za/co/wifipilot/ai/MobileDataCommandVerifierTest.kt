@@ -22,11 +22,11 @@ class MobileDataCommandVerifierTest {
         assertFalse(MobileDataCommandVerifier.isConfirmed("1", "", "", ""))
     }
 
-    @Test fun rejectsSettingsWriteFailure() {
+    @Test fun rejectsSettingsWriteFailureWhenUsingLegacyFallback() {
         assertFalse(MobileDataCommandVerifier.isConfirmed("1", "exit=1 denied", "", "1"))
     }
 
-    @Test fun rejectsSettingsWriteException() {
+    @Test fun rejectsSettingsWriteExceptionWhenUsingLegacyFallback() {
         assertFalse(MobileDataCommandVerifier.isConfirmed("1", "ERROR:SecurityException", "", "1"))
     }
 
@@ -50,11 +50,38 @@ class MobileDataCommandVerifierTest {
         assertFalse(MobileDataCommandVerifier.isConfirmed("1", "", "", "10"))
     }
 
-    @Test fun verifierIsDeterministic() {
-        val args = listOf("0", "", "", "0")
-        assertEquals(
-            MobileDataCommandVerifier.isConfirmed(args[0], args[1], args[2], args[3]),
-            MobileDataCommandVerifier.isConfirmed(args[0], args[1], args[2], args[3])
-        )
+    @Test fun telephonyDumpConfirmsActualEnabledStateEvenIfGlobalSettingIsStale() {
+        val dump = "mUserDataEnabled=true"
+        assertTrue(MobileDataCommandVerifier.isConfirmed("1", "ERROR:legacy setting denied", "", "0", dump))
+    }
+
+    @Test fun telephonyDumpConfirmsActualDisabledStateEvenIfGlobalSettingIsStale() {
+        val dump = "mDataEnabled: false"
+        assertTrue(MobileDataCommandVerifier.isConfirmed("0", "ERROR:legacy setting denied", "", "1", dump))
+    }
+
+    @Test fun telephonyDumpOverridesStaleMatchingGlobalSetting() {
+        assertFalse(MobileDataCommandVerifier.isConfirmed("1", "", "", "1", "mUserDataEnabled=false"))
+    }
+
+    @Test fun conflictingSubscriptionStatesAreNotReportedAsConfirmed() {
+        val dump = "mUserDataEnabled=true\nmUserDataEnabled=false"
+        assertFalse(MobileDataCommandVerifier.isConfirmed("1", "", "", "1", dump))
+    }
+
+    @Test fun unavailableTelephonyStateUsesGlobalFallback() {
+        assertTrue(MobileDataCommandVerifier.isConfirmed("0", "", "", "0", "no matching fields"))
+    }
+
+    @Test fun rejectsUnexecutedPrivilegeOperation() {
+        assertFalse(MobileDataCommandVerifier.isConfirmed("1", "", "NOT_EXECUTED: wrong uid", "1"))
+    }
+
+    @Test fun telephonyReadbackReportsUnavailableWhenNoKnownFieldExists() {
+        assertEquals("UNAVAILABLE", MobileDataCommandVerifier.telephonyReadback("no telephony data"))
+    }
+
+    @Test fun telephonyReadbackReportsConflictingValues() {
+        assertEquals("CONFLICTING", MobileDataCommandVerifier.telephonyReadback("mDataEnabled=true mDataEnabled=false"))
     }
 }
