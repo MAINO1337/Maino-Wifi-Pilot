@@ -144,9 +144,11 @@ class PortalAccessibilityService : AccessibilityService() {
             val captivePortalNetwork = isWifiCaptivePortal()
             val sameWifi = store.isCurrentWifiProfile(this)
             val eventPackage = event.packageName?.toString().orEmpty()
+            // The app package is recordable only in the dedicated local simulator.
+            val simulatorWindow = eventPackage == packageName && pageText.contains("MAINOWIFI PORTAL SIMULATOR", ignoreCase = true)
             val systemUiPackage = eventPackage == "com.android.settings" ||
                 eventPackage == "com.android.systemui" ||
-                eventPackage == packageName
+                (eventPackage == packageName && !simulatorWindow)
 
             if (store.recordingArmed && store.recordingActive && sameWifi && recordingPackage == null &&
                 !systemUiPackage && (likelyPortal || captivePortalNetwork) &&
