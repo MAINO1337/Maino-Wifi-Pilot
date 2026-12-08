@@ -198,6 +198,11 @@ class MainActivity : Activity() {
             text = "Enable automatic portal replay"
             setOnClickListener { togglePortalAutoReplay() }
         }
+        val portalSimulation = Button(this).apply {
+            text = "Run captive-portal simulation test"
+            isAllCaps = false
+            setOnClickListener { startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java)) }
+        }
         val clearPortal = Button(this).apply {
             text = "Clear saved portal login"
             setOnClickListener {
@@ -236,6 +241,7 @@ class MainActivity : Activity() {
         root.addView(recordPortal)
         root.addView(stopPortalRecording)
         root.addView(autoPortal)
+        root.addView(portalSimulation)
         root.addView(clearPortal)
         setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
