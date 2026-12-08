@@ -25,12 +25,12 @@ class PortalSimulationActivity : Activity() {
     private val white = Color.WHITE
     private val timer = object : Runnable {
         override fun run() {
-            if (countdown > 0) {
-                status.text = "Redirecting you in $countdown..."
+            if (countdown > 1) {
                 countdown--
+                status.text = "Redirecting you in $countdown..."
                 handler.postDelayed(this, 1_000L)
             } else {
-                status.text = "Countdown complete. Tap CONTINUE on the Connected Successfully card."
+                status.text = "Redirecting you in 0..."
                 showSuccessCard()
             }
         }
