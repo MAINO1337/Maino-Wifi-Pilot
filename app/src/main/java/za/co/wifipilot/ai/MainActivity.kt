@@ -58,7 +58,7 @@ class MainActivity : Activity() {
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(2)
+    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(4)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -520,8 +520,20 @@ class MainActivity : Activity() {
             append(if (stabilizerEnabled) "ACTIVE" else "STANDBY").append(" • ")
             append(prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN").append("\n")
             append("Last Wi-Fi probe: ").append(keepAliveResult.replace('_', ' ')).append(" • ").append(keepAliveAgeText)
-            append("\\nRecovery assessment: ").append(keepAliveAction.replace('_', ' '))
+            append("\nRecovery assessment: ").append(keepAliveAction.replace('_', ' '))
             append(" • failure streak ").append(keepAliveFailures)
+            val radioResult = prefs.getString("wifi_radio_recovery_result", "WAITING") ?: "WAITING"
+            val shizukuGranted = prefs.getBoolean("shizuku_permission_granted", false)
+            val shizukuBridgeReady = prefs.getBoolean("user_service_bound", false)
+            append("\nRadio recovery: ")
+            append(when {
+                radioResult == "VERIFIED" -> "last radio cycle verified"
+                radioResult == "IN_PROGRESS" -> "radio cycle in progress"
+                radioResult == "SHIZUKU_AUTHORIZATION_REQUIRED" -> "Shizuku authorisation required"
+                shizukuBridgeReady -> "armed • requires 4 failed probes and strong signal"
+                shizukuGranted -> "Shizuku bridge connecting"
+                else -> "requires Shizuku authorisation"
+            })
         }
         wifiStabilizerStatus.setTextColor(if (stabilizerEnabled) 0xFF61D6A6.toInt() else 0xFF8FA3B8.toInt())
         val appInstalled = try {

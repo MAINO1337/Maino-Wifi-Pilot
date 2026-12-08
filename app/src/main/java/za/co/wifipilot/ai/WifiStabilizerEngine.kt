@@ -21,7 +21,27 @@ internal object WifiStabilizerEngine {
     const val HEALTHY_INTERVAL_MS = 60_000L
     const val DEGRADED_INTERVAL_MS = 25_000L
     const val FAILURE_ESCALATION_THRESHOLD = 3
+    const val RADIO_RECOVERY_FAILURE_THRESHOLD = 4
+    const val RADIO_RECOVERY_MIN_RSSI_DBM = -75
+    const val RADIO_RECOVERY_COOLDOWN_MS = 5 * 60_000L
     const val WEAK_SIGNAL_DBM = -80
+
+    fun shouldAttemptRadioRecovery(
+        enabled: Boolean,
+        state: SmartConnectivityPolicy.WifiState,
+        rssiDbm: Int,
+        failureStreak: Int,
+        shizukuBridgeReady: Boolean,
+        lastAttemptElapsedMs: Long?,
+        nowElapsedMs: Long
+    ): Boolean {
+        if (!enabled || !shizukuBridgeReady ||
+            state != SmartConnectivityPolicy.WifiState.NO_INTERNET ||
+            rssiDbm !in RADIO_RECOVERY_MIN_RSSI_DBM..-1 ||
+            failureStreak < RADIO_RECOVERY_FAILURE_THRESHOLD) return false
+        if (lastAttemptElapsedMs == null) return true
+        return nowElapsedMs - lastAttemptElapsedMs >= RADIO_RECOVERY_COOLDOWN_MS
+    }
 
     fun intervalFor(state: SmartConnectivityPolicy.WifiState): Long = when (state) {
         SmartConnectivityPolicy.WifiState.INTERNET_OK -> HEALTHY_INTERVAL_MS

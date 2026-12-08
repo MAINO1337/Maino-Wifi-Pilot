@@ -18,6 +18,61 @@ class PrivilegedUserService : IUserService.Stub() {
         return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile; telephony_readback=$telephonyState"
     }
 
+    override fun getWifiSystemStatus(): String {
+        val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
+        if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid"
+        return runCommand("/system/bin/cmd", "wifi", "status")
+    }
+
+    /** Fixed, allow-listed shell operation with a verified final radio state. */
+    override fun recoverWifiConnection(): String {
+        val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
+        if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid"
+        val before = runCommand("/system/bin/cmd", "wifi", "status")
+        if (!before.contains("Wifi is enabled", ignoreCase = true)) {
+            return "NOT_EXECUTED: Wi-Fi was not confirmed enabled; status=$before"
+        }
+        val disable = runCommand("/system/bin/cmd", "wifi", "set-wifi-enabled", "disabled")
+        if (commandFailed(disable)) return "FAILED: disable rejected; output=$disable"
+        val disabledStatus = waitForWifiState(false, 3_000L)
+        // Always issue enable after a successful disable request, even if the
+        // disabled-state readback times out.
+        val enable = runCommand("/system/bin/cmd", "wifi", "set-wifi-enabled", "enabled")
+        if (commandFailed(enable)) {
+            return "FAILED: enable rejected; manual Wi-Fi recovery may be required; output=$enable"
+        }
+        val finalStatus = waitForWifiState(true, 7_000L)
+        val verified = WifiRadioCommandVerifier.isCycleVerified(
+            disable, disabledStatus, enable, finalStatus
+        )
+        return buildString {
+            append("uid=").append(uid)
+            append("; wifi_radio_cycle=").append(if (verified) "VERIFIED" else "NOT_CONFIRMED")
+            append("; disabled_readback=").append(disabledStatus.take(500))
+            append("; disable_output=").append(disable.ifBlank { "(no output)" }.take(250))
+            append("; enable_output=").append(enable.ifBlank { "(no output)" }.take(250))
+            append("; final_status=").append(finalStatus.take(700))
+        }
+    }
+
+    private fun waitForWifiState(expectedEnabled: Boolean, timeoutMs: Long): String {
+        val expected = if (expectedEnabled) "Wifi is enabled" else "Wifi is disabled"
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var last = ""
+        while (System.nanoTime() < deadline) {
+            last = runCommand("/system/bin/cmd", "wifi", "status")
+            if (last.contains(expected, ignoreCase = true)) return last
+            try { Thread.sleep(250L) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return "INTERRUPTED; last_status=$last"
+            }
+        }
+        return "TIMEOUT; expected=$expected; last_status=$last"
+    }
+
+    private fun commandFailed(output: String): Boolean =
+        !WifiRadioCommandVerifier.commandAccepted(output)
+
     override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String =
         setMobileDataEnabled(!wifiInternetValidated)
 

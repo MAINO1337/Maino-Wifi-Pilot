@@ -5,4 +5,6 @@ interface IUserService {
     String getSystemStatus() = 1;
     String applyMobileDataPolicy(boolean wifiInternetValidated) = 2;
     String setMobileDataEnabled(boolean enabled) = 3;
+    String getWifiSystemStatus() = 4;
+    String recoverWifiConnection() = 5;
 }

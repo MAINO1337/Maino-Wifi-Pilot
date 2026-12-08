@@ -33,4 +33,26 @@ class WifiStabilizerEngineTest {
         assertTrue(result.shouldResetFailureStreak)
         assertEquals(0, result.failureStreak)
     }
+    @Test fun radioRecoveryRequiresFourFailuresAndStrongSignal() {
+        assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, null, 100_000L))
+    }
+    @Test fun radioRecoveryIsDisabledWithoutOptIn() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(false, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, null, 100_000L))
+    }
+    @Test fun radioRecoveryRequiresShizukuBridge() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, false, null, 100_000L))
+    }
+    @Test fun radioRecoveryNeverRunsForCaptivePortal() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL, -60, 9, true, null, 100_000L))
+    }
+    @Test fun radioRecoveryNeverRunsOnWeakSignal() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -82, 9, true, null, 100_000L))
+    }
+    @Test fun radioRecoveryHonoursFiveMinuteCooldown() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 9, true, 100_000L, 399_999L))
+        assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 9, true, 100_000L, 400_000L))
+    }
+    @Test fun radioRecoveryRejectsInvalidSignalTelemetry() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -127, 9, true, null, 100_000L))
+    }
 }
