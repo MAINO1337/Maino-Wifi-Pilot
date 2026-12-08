@@ -37,6 +37,23 @@ class PortalRecorderEmulatorTest {
         return null
     }
 
+    private fun tapView(view: android.view.View) {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val x = location[0] + view.width / 2f
+        val y = location[1] + view.height / 2f
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val down = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = android.view.MotionEvent.obtain(downTime, downTime + 80L, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        try {
+            assertTrue("Emulator rejected touch DOWN injection", instrumentation.uiAutomation.injectInputEvent(down, true))
+            assertTrue("Emulator rejected touch UP injection", instrumentation.uiAutomation.injectInputEvent(up, true))
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
+    }
+
     private fun clickVisible(label: String): Boolean {
         val windows = instrumentation.uiAutomation.windows
         for (window in windows) {
@@ -93,7 +110,7 @@ class PortalRecorderEmulatorTest {
                         return null
                     }
                     val button = find(node) ?: throw AssertionError("Missing portal control: $label")
-                    button.performClick()
+                    tapView(button)
                 }
                 click("CONTINUE")
                 click("I'm just visiting")
@@ -107,7 +124,7 @@ class PortalRecorderEmulatorTest {
                     if (view is android.view.ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
                     return null
                 }
-                (find(buttons) ?: throw AssertionError("Final success-card Continue button missing")).performClick()
+                tapView(find(buttons) ?: throw AssertionError("Final success-card Continue button missing"))
             }
             Thread.sleep(1_000)
             assertTrue("Recorder did not persist any portal interactions", store.loadSteps().size >= 3)
