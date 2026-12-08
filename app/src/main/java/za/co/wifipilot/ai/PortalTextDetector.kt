@@ -60,7 +60,6 @@ internal object PortalTextDetector {
                 "sign in to network",
                 "captive portal",
                 "log in to",
-                "terms and conditions",
                 "connect to wi-fi",
                 "i'm just visiting",
                 "i am just visiting",
@@ -74,8 +73,20 @@ internal object PortalTextDetector {
                 "mainowifi portal simulator"
             )
 
-            override fun match(normalizedText: String): PortalPageState? =
-                if (markers.any(normalizedText::contains)) PortalPageState.LOGIN_REQUIRED else null
+            override fun match(normalizedText: String): PortalPageState? {
+                // Generic pages often contain legal terms without being a portal.
+                // Require an actionable acceptance/connect phrase before classifying
+                // a terms-only page as a captive portal.
+                val actionableTerms = containsAny(
+                    normalizedText,
+                    "terms and conditions",
+                    "terms of service",
+                    "privacy policy"
+                ) && containsAny(normalizedText, "continue", "accept", "agree", "connect")
+                return if (actionableTerms || markers.any(normalizedText::contains)) {
+                    PortalPageState.LOGIN_REQUIRED
+                } else null
+            }
         }
     )
 
