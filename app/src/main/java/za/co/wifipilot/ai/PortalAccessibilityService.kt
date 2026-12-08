@@ -1,0 +1,814 @@
+package za.co.wifipilot.ai
+
+import android.accessibilityservice.AccessibilityService
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.graphics.PixelFormat
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.graphics.Path
+import android.accessibilityservice.GestureDescription
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+/**
+ * Records click selectors and timing only, then can replay them on the same
+ * Wi-Fi SSID when the user has explicitly enabled auto replay.
+ *
+ * Android must present the captive-portal UI (or the user must open it).
+ * Accessibility cannot safely operate an invisible browser in the background.
+ */
+class PortalAccessibilityService : AccessibilityService() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var store: PortalWorkflowStore
+    private val recordedSteps = mutableListOf<PortalClickStep>()
+    private var recordingPackage: String? = null
+    private var lastRecordedClickAt = 0L
+    private data class PhysicalTap(
+        val xPx: Int, val yPx: Int, val eventTimeMs: Long,
+        val widthPx: Int, val heightPx: Int, val rotation: Int,
+        val packageName: String, val viewId: String, val label: String,
+        val className: String, val eligibleTarget: Boolean
+    )
+    private val pendingPhysicalTaps = mutableListOf<PhysicalTap>()
+    private var diagnosticPhysicalTaps = 0
+    private var diagnosticPairedTaps = 0
+    private var diagnosticTapFallbacks = 0
+    private var diagnosticLastTap = "none"
+    private var diagnosticLastTapDecision = "none"
+    private var replaying = false
+    private var replayedThisSession = false
+    private var lastReplayAttemptElapsedMs = 0L
+    private var lastAlertElapsedMs = 0L
+    private var wifiCallbackRegistered = false
+    private var windowManager: WindowManager? = null
+    private var recorderOverlay: View? = null
+    private var recorderBody: LinearLayout? = null
+    private var recorderStatus: TextView? = null
+    private var recorderCount: TextView? = null
+    private var interactionFeedback: TextView? = null
+    private var startButton: Button? = null
+    private var pauseButton: Button? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var recordingStartedAt = 0L
+    private var overlayExpanded = true
+    private var receiverRegistered = false
+    // Privacy-safe counts and package/class names only; never page text or input values.
+    private var diagnosticEvents = 0
+    private var diagnosticClicks = 0
+    private var diagnosticSources = 0
+    private var diagnosticLastEvent = "none"
+    private var diagnosticLastPackage = "none"
+    private var diagnosticLastSourceClass = "none"
+    private var recorderDiagnostics: TextView? = null
+    private val hideInteractionFeedback = Runnable {
+        interactionFeedback?.animate()?.alpha(0f)?.translationY(-dp(8).toFloat())?.setDuration(180L)?.withEndAction {
+            interactionFeedback?.visibility = View.GONE
+        }?.start()
+    }
+    private val overlayTicker = object : Runnable { override fun run() { if(recorderOverlay==null || !::store.isInitialized || !store.recordingArmed) return; updateRecorderOverlay(); handler.postDelayed(this,1000L) } }
+    private val recorderCommandReceiver = object : BroadcastReceiver() { override fun onReceive(context:Context?,intent:Intent?) { when(intent?.action) { ACTION_REFRESH_RECORDER -> syncRecorderOverlay(); ACTION_STOP_RECORDER -> stopRecordingAndSave() } } }
+    private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                replayedThisSession = false
+            } else if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
+                ::store.isInitialized && store.isCurrentWifiProfile(this@PortalAccessibilityService)) {
+                notifyPortalDetected()
+            }
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        store=PortalWorkflowStore(this); windowManager=getSystemService(WINDOW_SERVICE) as WindowManager; createNotificationChannel()
+        val filter=IntentFilter().apply { addAction(ACTION_REFRESH_RECORDER); addAction(ACTION_STOP_RECORDER) }
+        try { if(Build.VERSION.SDK_INT>=33) registerReceiver(recorderCommandReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recorderCommandReceiver,filter); receiverRegistered=true } catch(_:Exception) { }
+        syncRecorderOverlay()
+        try {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .registerNetworkCallback(request, wifiValidationCallback)
+            wifiCallbackRegistered = true
+        } catch (_: Exception) { }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if(!::store.isInitialized) return
+        syncRecorderOverlay()
+        if(event==null) return
+        if (store.recordingActive) {
+            diagnosticEvents++
+            diagnosticLastEvent = eventTypeName(event.eventType)
+            diagnosticLastPackage = event.packageName?.toString()?.substringAfterLast('.') ?: "unknown"
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                diagnosticClicks++
+                val diagnosticSource = event.source
+                if (diagnosticSource != null) {
+                    diagnosticSources++
+                    diagnosticLastSourceClass = diagnosticSource.className?.toString()?.substringAfterLast('.') ?: "unknown"
+                    diagnosticSource.recycle()
+                } else diagnosticLastSourceClass = "source=null"
+            }
+            updateRecorderOverlay()
+        }
+        val root = rootInActiveWindow
+        try {
+            // Some portal providers emit a valid click event even when Android
+            // temporarily withholds the active-window root. Never discard that click.
+            val pageText = root?.let(::collectText).orEmpty()
+            val likelyPortal = PortalTextDetector.isLikelyPortal(pageText)
+            val captivePortalNetwork = isWifiCaptivePortal()
+            val sameWifi = store.isCurrentWifiProfile(this)
+            val eventPackage = event.packageName?.toString().orEmpty()
+            // The app package is recordable only in the dedicated local simulator.
+            val simulatorWindow = eventPackage == packageName && pageText.contains("MAINOWIFI PORTAL SIMULATOR", ignoreCase = true)
+            val systemUiPackage = eventPackage == "com.android.settings" ||
+                eventPackage == "com.android.systemui" ||
+                (eventPackage == packageName && !simulatorWindow)
+
+            if (store.recordingArmed && store.recordingActive && sameWifi && recordingPackage == null &&
+                !systemUiPackage && (likelyPortal || captivePortalNetwork) &&
+                eventPackage.isNotBlank()) {
+                recordingPackage = eventPackage
+                recordedSteps.clear()
+                lastRecordedClickAt = 0L
+                notifyStatus("Portal screen detected. Recording button presses for $eventPackage.")
+            }
+
+            // Some captive-portal WebViews expose little/no readable page text and
+            // Android may not retain NET_CAPABILITY_CAPTIVE_PORTAL after the portal
+            // activity is opened. Because recording is explicitly user-armed, bind
+            // to the first safe click in the foreground app as a fallback.
+            if (store.recordingArmed && store.recordingActive && !store.recordingPaused &&
+                sameWifi && recordingPackage == null && !systemUiPackage &&
+                eventPackage.isNotBlank() &&
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                isSafeToBindRecordingPackage(event)) {
+                recordingPackage = eventPackage
+                recordedSteps.clear()
+                lastRecordedClickAt = 0L
+                notifyStatus("Portal interaction detected. Capturing clicks from $eventPackage.")
+            }
+
+            if (store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                eventPackage == recordingPackage) {
+                recordClick(event, root)
+            }
+
+            val wifiValidated = isWifiValidated()
+            if (wifiValidated) {
+                replayedThisSession = false
+                if (!store.recordingArmed && recordedSteps.isNotEmpty()) {
+                    recordedSteps.clear()
+                    recordingPackage = null
+                }
+            }
+
+            if (!wifiValidated && (likelyPortal || captivePortalNetwork) && sameWifi) {
+                if (store.autoReplayEnabled && !store.recordingArmed &&
+                    !replayedThisSession && !replaying &&
+                    SystemClock.elapsedRealtime() - lastReplayAttemptElapsedMs >= REPLAY_RETRY_COOLDOWN_MS &&
+                    store.loadSteps().isNotEmpty()) {
+                    replayedThisSession = true
+                    lastReplayAttemptElapsedMs = SystemClock.elapsedRealtime()
+                    startReplay(store.loadSteps(), 0)
+                } else if (!store.autoReplayEnabled) {
+                    notifyPortalDetected()
+                }
+            }
+        } finally {
+            root?.recycle()
+        }
+    }
+
+    private fun isSafeToBindRecordingPackage(event: AccessibilityEvent): Boolean {
+        val source = event.source ?: return false
+        var target: AccessibilityNodeInfo = source!!
+        try {
+            for (depth in 0 until 5) {
+                val className = target.className?.toString().orEmpty()
+                if (target.isEditable || target.isPassword || className.contains("EditText", true) ||
+                    className.contains("Password", true)) return false
+                val parent = target.parent ?: break
+                if (target !== source) target.recycle()
+                target = parent
+            }
+            return true
+        } finally {
+            if (target !== source) target.recycle()
+            source.recycle()
+        }
+    }
+
+    private fun findClickSourceFromEventText(
+        activeRoot: AccessibilityNodeInfo?,
+        event: AccessibilityEvent
+    ): AccessibilityNodeInfo? {
+        val root = activeRoot ?: return null
+        val labels = event.text.map { it.toString().trim() }.filter { it.isNotBlank() }.distinct()
+        for (label in labels) {
+            val matches = try {
+                root.findAccessibilityNodeInfosByText(label)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (matches.isNotEmpty()) {
+                val selected = matches.first()
+                matches.drop(1).forEach { try { it.recycle() } catch (_: Throwable) { } }
+                return selected
+            }
+        }
+        return null
+    }
+
+    private fun capturePhysicalTap(event: MotionEvent) {
+        if (!::store.isInitialized || !store.recordingActive || store.recordingPaused) return
+        val width = resources.displayMetrics.widthPixels
+        val height = resources.displayMetrics.heightPixels
+        val x = event.rawX.toInt()
+        val y = event.rawY.toInt()
+        if (width <= 0 || height <= 0 || x !in 0 until width || y !in 0 until height) return
+        val rotation = try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
+        var targetPackage = ""
+        var targetViewId = ""
+        var targetLabel = "WebView control"
+        var targetClass = "WebView"
+        var eligibleTarget = false
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null) {
+            try {
+                targetPackage = activeRoot.packageName?.toString().orEmpty()
+                val source = findNodeAtPoint(activeRoot, x, y)
+                if (source != null) {
+                    // Walk the complete hit-target ancestry. Chromium/WebView
+                    // frequently exposes a non-clickable leaf inside a WebView
+                    // container, so requiring isClickable on the leaf loses taps.
+                    val ancestry = mutableListOf<AccessibilityNodeInfo>(source)
+                    var actionable: AccessibilityNodeInfo? = null
+                    var webViewContainer: AccessibilityNodeInfo? = null
+                    var editable = false
+                    try {
+                        for (depth in 0 until 12) {
+                            val node = ancestry.last()
+                            val className = node.className?.toString().orEmpty()
+                            if (node.isEditable || node.isPassword ||
+                                className.contains("EditText", true) ||
+                                className.contains("Password", true)) editable = true
+                            if (actionable == null && node.isClickable) actionable = node
+                            if (webViewContainer == null && className.contains("WebView", true)) {
+                                webViewContainer = node
+                            }
+                            val parent = node.parent ?: break
+                            ancestry += parent
+                        }
+                        val selected = actionable ?: webViewContainer ?: source
+                        targetClass = selected.className?.toString().orEmpty()
+                        targetViewId = selected.viewIdResourceName.orEmpty()
+                        targetLabel = selected.text?.toString()?.trim().orEmpty()
+                            .ifBlank { selected.contentDescription?.toString()?.trim().orEmpty() }
+                            .ifBlank { "WebView control" }
+                        // A tap is eligible if Android exposes an actionable
+                        // node OR the point is inside a WebView subtree. In both
+                        // cases every exposed ancestor is checked for editable
+                        // and password controls before coordinates are retained.
+                        eligibleTarget = !editable && (actionable != null || webViewContainer != null)
+                        diagnosticLastTapDecision = when {
+                            editable -> "REJECTED: editable/password target"
+                            actionable != null -> "ELIGIBLE: clickable node"
+                            webViewContainer != null -> "ELIGIBLE: non-editable WebView target"
+                            else -> "REJECTED: no clickable/WebView ancestor"
+                        }
+                    } finally {
+                        ancestry.forEach { try { it.recycle() } catch (_: Exception) { } }
+                    }
+                } else {
+                    diagnosticLastTapDecision = "REJECTED: no accessibility node at tap point"
+                }
+            } finally {
+                activeRoot.recycle()
+            }
+        } else {
+            diagnosticLastTapDecision = "REJECTED: no active accessibility root"
+        }
+        val tap = PhysicalTap(
+            x, y, event.eventTime, width, height, rotation,
+            targetPackage, targetViewId, targetLabel, targetClass, eligibleTarget
+        )
+        pendingPhysicalTaps += tap
+        // If WebView never emits TYPE_VIEW_CLICKED, try a delayed fallback after
+        // the pairing window. Eligible targets are clickable nodes or nodes
+        // inside a WebView subtree, provided no exposed ancestor is editable.
+        handler.postDelayed({
+            if (pendingPhysicalTaps.remove(tap)) recordUnmatchedPhysicalTap(tap)
+        }, 1_900L)
+        val cutoff = event.eventTime - 5_000L
+        pendingPhysicalTaps.removeAll { it.eventTimeMs < cutoff }
+        while (pendingPhysicalTaps.size > 8) pendingPhysicalTaps.removeAt(0)
+        diagnosticPhysicalTaps++
+        diagnosticLastTap = "$x,$y"
+        updateRecorderOverlay()
+    }
+
+    private fun recordUnmatchedPhysicalTap(tap: PhysicalTap) {
+        if (!::store.isInitialized || !store.recordingActive || store.recordingPaused ||
+            !store.recordingArmed || !store.isCurrentWifiProfile(this) ||
+            recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
+        if (!tap.eligibleTarget) return
+        if (tap.packageName.isBlank() || tap.packageName == packageName ||
+            tap.packageName == "com.android.settings" || tap.packageName == "com.android.systemui") {
+            diagnosticLastTapDecision = "REJECTED: system/unknown package"
+            updateRecorderOverlay()
+            return
+        }
+        val root = rootInActiveWindow
+        if (root == null) {
+            diagnosticLastTapDecision = "REJECTED: active window disappeared before fallback"
+            updateRecorderOverlay()
+            return
+        }
+        try {
+            if (root.packageName?.toString() != tap.packageName) {
+                diagnosticLastTapDecision = "REJECTED: foreground package changed"
+                updateRecorderOverlay()
+                return
+            }
+        } finally {
+            root.recycle()
+        }
+        if (recordingPackage == null) {
+            recordingPackage = tap.packageName
+            notifyStatus("Portal screen bound. Recording verified touch targets from ${tap.packageName}.")
+        }
+        if (tap.packageName != recordingPackage) return
+        val delay = if (lastRecordedClickAt == 0L) 0L
+            else (tap.eventTimeMs - lastRecordedClickAt).coerceIn(0L, 30_000L)
+        recordedSteps += PortalClickStep(
+            delay, tap.viewId, tap.label, tap.className,
+            tap.xPx.toFloat() / tap.widthPx.coerceAtLeast(1),
+            tap.yPx.toFloat() / tap.heightPx.coerceAtLeast(1),
+            tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch"
+        )
+        store.saveDraftSteps(recordedSteps)
+        lastRecordedClickAt = tap.eventTimeMs
+        diagnosticTapFallbacks++
+        diagnosticLastTapDecision = "RECORDED: verified WebView/clickable tap"
+        updateRecorderOverlay()
+        showInteractionRecordedFeedback(tap.label, recordedSteps.size)
+    }
+
+    private fun takeMatchingPhysicalTap(clickTimeMs: Long): PhysicalTap? {
+        val index = pendingPhysicalTaps.indices
+            .filter { kotlin.math.abs(clickTimeMs - pendingPhysicalTaps[it].eventTimeMs) <= 1_800L }
+            .minByOrNull { kotlin.math.abs(clickTimeMs - pendingPhysicalTaps[it].eventTimeMs) }
+            ?: return null
+        return pendingPhysicalTaps.removeAt(index)
+    }
+
+    private fun findNodeAtPoint(node: AccessibilityNodeInfo, x: Int, y: Int): AccessibilityNodeInfo? {
+        val bounds = android.graphics.Rect()
+        node.getBoundsInScreen(bounds)
+        if (!bounds.contains(x, y)) return null
+        for (index in node.childCount - 1 downTo 0) {
+            val child = node.getChild(index) ?: continue
+            val found = try { findNodeAtPoint(child, x, y) } finally { child.recycle() }
+            if (found != null) return found
+        }
+        return AccessibilityNodeInfo.obtain(node)
+    }
+
+    private fun recordClick(event: AccessibilityEvent, activeRoot: AccessibilityNodeInfo?) {
+        if (recordedSteps.size >= PortalWorkflowCodec.MAX_STEPS) return
+        // Some WebView providers emit TYPE_VIEW_CLICKED without attaching a
+        // source node. Recover a labelled node from the current accessibility
+        // tree rather than silently throwing that interaction away.
+        val clickTime = event.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val physicalTap = takeMatchingPhysicalTap(clickTime)
+        val source = event.source
+            ?: findClickSourceFromEventText(activeRoot, event)
+            ?: physicalTap?.let { tap -> activeRoot?.let { findNodeAtPoint(it, tap.xPx, tap.yPx) } }
+        if (source == null) {
+            // Keep the tap eligible for the delayed clickable-node fallback if
+            // this click event arrived without a usable active-window tree.
+            if (physicalTap != null) pendingPhysicalTaps += physicalTap
+            return
+        }
+        var target: AccessibilityNodeInfo = source!!
+        try {
+            // WebViews and native layouts often expose the label on a child
+            // while the clickable action belongs to its parent button.
+            for (depth in 0 until 5) {
+                if (target.isClickable || target.isEditable) break
+                val parent = target.parent ?: break
+                if (target !== source) target.recycle()
+                target = parent
+            }
+            val className = target.className?.toString().orEmpty()
+            // Never record editable controls: no typed values or credentials.
+            if (className.contains("EditText", ignoreCase = true) ||
+                target.isEditable || className.contains("Password", ignoreCase = true)) return
+
+            val targetText = target.text?.toString()?.trim().orEmpty()
+            val sourceText = source.text?.toString()?.trim().orEmpty()
+            val targetDescription = target.contentDescription?.toString()?.trim().orEmpty()
+            val sourceDescription = source.contentDescription?.toString()?.trim().orEmpty()
+            val label = targetText.ifBlank { targetDescription }.ifBlank { sourceText }.ifBlank { sourceDescription }
+            val viewId = target.viewIdResourceName.orEmpty().ifBlank { source.viewIdResourceName.orEmpty() }
+            val bounds = android.graphics.Rect()
+            target.getBoundsInScreen(bounds)
+            val clickable = target.isClickable || source.isClickable || target === source
+            // Chromium/WebView may expose an actionable node without a useful
+            // label or Android resource ID. Preserve its normalized tap point.
+            if (label.isBlank() && viewId.isBlank() && !clickable && physicalTap == null) return
+            val boundsValid = !bounds.isEmpty &&
+                bounds.centerX() in 0 until resources.displayMetrics.widthPixels &&
+                bounds.centerY() in 0 until resources.displayMetrics.heightPixels
+            if (!boundsValid && physicalTap == null) return
+
+            val now = event.eventTime.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+            val delay = if (lastRecordedClickAt == 0L) 0L else (now - lastRecordedClickAt).coerceIn(0L, 30_000L)
+            val safeLabel = label.ifBlank { "WebView control" }
+            val metrics = resources.displayMetrics
+            val usePhysicalTap = physicalTap != null
+            val xPx = physicalTap?.xPx ?: bounds.centerX()
+            val yPx = physicalTap?.yPx ?: bounds.centerY()
+            val widthPx = physicalTap?.widthPx ?: metrics.widthPixels
+            val heightPx = physicalTap?.heightPx ?: metrics.heightPixels
+            val rotation = physicalTap?.rotation
+                ?: try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
+            if (usePhysicalTap) diagnosticPairedTaps++
+            recordedSteps += PortalClickStep(
+                delay, viewId, safeLabel, className,
+                xPx.toFloat() / widthPx.coerceAtLeast(1),
+                yPx.toFloat() / heightPx.coerceAtLeast(1),
+                xPx, yPx, widthPx, heightPx, rotation,
+                if (usePhysicalTap) "touch" else "bounds"
+            )
+            store.saveDraftSteps(recordedSteps)
+            lastRecordedClickAt = now
+            updateRecorderOverlay()
+            showInteractionRecordedFeedback(label, recordedSteps.size)
+        } finally {
+            if (target !== source) target.recycle()
+            source.recycle()
+        }
+    }
+
+    private fun syncRecorderOverlay() { if (!::store.isInitialized) return; if (store.recordingArmed) { if (recorderOverlay == null) showRecorderOverlay(); updateRecorderOverlay() } else removeRecorderOverlay() }
+    private fun showRecorderOverlay() {
+        val wm=windowManager ?: return; if(recorderOverlay!=null) return; recordingStartedAt=SystemClock.elapsedRealtime()
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(12),dp(10),dp(12),dp(10))
+            background=GradientDrawable().apply { setColor(Color.rgb(19,37,60)); cornerRadius=dp(16).toFloat(); setStroke(dp(1),Color.rgb(77,137,190)) }
+            elevation=dp(8).toFloat()
+            // WATCH_OUTSIDE_TOUCH reports the initial screen coordinate while
+            // allowing the underlying portal window to receive the real tap.
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) capturePhysicalTap(event)
+                false
+            }
+        }
+        val header=TextView(this).apply { text="● MAINO • RECORDER • DRAG / TAP TO COLLAPSE"; textSize=13f; setTextColor(Color.WHITE); setPadding(dp(4),dp(4),dp(4),dp(8)); setOnTouchListener { _,e -> dragOverlay(e) } }
+        val status=TextView(this).apply { textSize=12f; setTextColor(Color.rgb(210,225,240)); setPadding(dp(4),dp(2),dp(4),dp(4)) }
+        val diagnostics=TextView(this).apply { textSize=10f; setTextColor(Color.rgb(170,195,220)); setPadding(dp(4),dp(0),dp(4),dp(6)) }
+        val count=TextView(this).apply { textSize=12f; setTextColor(Color.WHITE); setPadding(dp(4),dp(2),dp(4),dp(8)) }
+        val feedback=TextView(this).apply {
+            textSize=12f
+            setTextColor(Color.rgb(224,255,235))
+            setPadding(dp(10),dp(8),dp(10),dp(8))
+            background=GradientDrawable().apply { setColor(Color.rgb(25,105,72)); cornerRadius=dp(10).toFloat() }
+            visibility=View.GONE
+        }
+        val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        val start=Button(this).apply { text="Start Recording"; isAllCaps=false; setOnClickListener { startRecording() } }
+        val pause=Button(this).apply { text=if(store.recordingPaused) "Resume" else "Pause"; isAllCaps=false; setOnClickListener { if(store.recordingActive) { store.recordingPaused=!store.recordingPaused; updateRecorderOverlay() } } }
+        val stop=Button(this).apply { text="Stop & Save"; isAllCaps=false; setOnClickListener { stopRecordingAndSave() } }
+        controls.addView(start,LinearLayout.LayoutParams(0,dp(44),1f)); controls.addView(pause,LinearLayout.LayoutParams(0,dp(44),1f)); body.addView(count); body.addView(feedback); body.addView(controls)
+        val stopRow=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        stopRow.addView(stop,LinearLayout.LayoutParams(-1,dp(44)))
+        body.addView(stopRow); panel.addView(header); panel.addView(status); panel.addView(diagnostics); panel.addView(body)
+        startButton=start; recorderStatus=status; recorderCount=count; recorderDiagnostics=diagnostics; interactionFeedback=feedback; recorderBody=body; pauseButton=pause
+        val params=WindowManager.LayoutParams(
+            dp(300), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity=Gravity.TOP or Gravity.END; x=dp(12); y=dp(110) }
+        try { wm.addView(panel,params); recorderOverlay=panel; overlayParams=params; overlayExpanded=true; handler.removeCallbacks(overlayTicker); handler.post(overlayTicker) } catch(_:Exception) { recorderOverlay=null; notifyStatus("Recorder overlay could not be displayed. Check Accessibility Service status.") }
+    }
+    private fun dragOverlay(event:MotionEvent):Boolean { val params=overlayParams ?: return false; val wm=windowManager ?: return false; val overlay=recorderOverlay ?: return false; when(event.action) { MotionEvent.ACTION_DOWN -> { dragMoved=false; dragStartX=event.rawX; dragStartY=event.rawY; initialOverlayX=params.x; initialOverlayY=params.y; return true }; MotionEvent.ACTION_MOVE -> { if(kotlin.math.abs(event.rawX-dragStartX)>8f || kotlin.math.abs(event.rawY-dragStartY)>8f) dragMoved=true; params.x=(initialOverlayX-(event.rawX-dragStartX).toInt()).coerceAtLeast(0); params.y=(initialOverlayY+(event.rawY-dragStartY).toInt()).coerceAtLeast(0); try { wm.updateViewLayout(overlay,params) } catch(_:Exception) {}; return true }; MotionEvent.ACTION_UP -> { if(!dragMoved) { overlayExpanded=!overlayExpanded; recorderBody?.visibility=if(overlayExpanded) View.VISIBLE else View.GONE }; return true } }; return false }
+    private var dragStartX=0f; private var dragStartY=0f; private var initialOverlayX=0; private var initialOverlayY=0; private var dragMoved=false
+    private fun showInteractionRecordedFeedback(label: String, index: Int) {
+        val feedback = interactionFeedback ?: return
+        val safeLabel = label.take(34).ifBlank { "Button" }
+        handler.removeCallbacks(hideInteractionFeedback)
+        feedback.animate().cancel()
+        feedback.text = "✓  Interaction $index recorded\n$safeLabel"
+        feedback.visibility = View.VISIBLE
+        feedback.alpha = 0f
+        feedback.translationY = dp(8).toFloat()
+        feedback.scaleX = 0.94f
+        feedback.scaleY = 0.94f
+        feedback.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(190L).start()
+        handler.postDelayed(hideInteractionFeedback, 1250L)
+    }
+
+    private fun startRecording() {
+        if (!::store.isInitialized || !store.recordingArmed || store.recordingActive) return
+        recordedSteps.clear()
+        store.saveDraftSteps(emptyList())
+        diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
+        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"; diagnosticLastTapDecision = "waiting for tap"
+        pendingPhysicalTaps.clear()
+        diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
+        recordingPackage = null
+        lastRecordedClickAt = 0L
+        recordingStartedAt = SystemClock.elapsedRealtime()
+        store.recordingPaused = false
+        store.recordingActive = true
+        updateRecorderOverlay()
+        notifyStatus("Portal recorder started. Complete the portal buttons; credentials are not captured.")
+    }
+    private fun updateRecorderOverlay() {
+        if (recorderOverlay == null || !::store.isInitialized) return
+        val ssid = store.profileSsid ?: "Selected Wi-Fi"
+        val elapsed = ((SystemClock.elapsedRealtime() - recordingStartedAt).coerceAtLeast(0L) / 1000L)
+        recorderStatus?.text = when {
+            !store.recordingActive -> "READY • $ssid • Tap Start Recording"
+            store.recordingPaused -> "PAUSED • $ssid"
+            else -> "RECORDING • $ssid • %02d:%02d".format(elapsed / 60L, elapsed % 60L)
+        }
+        recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
+        recorderDiagnostics?.text = if (store.recordingActive) {
+            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • fallback $diagnosticTapFallbacks • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}\nTap decision: $diagnosticLastTapDecision"
+        } else "Diagnostics start when you tap Start Recording."
+        startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
+        pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
+        pauseButton?.text = if (store.recordingPaused) "Resume" else "Pause"
+        pauseButton?.isEnabled = store.recordingActive
+    }
+    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingActive=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
+    private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; recorderDiagnostics=null; interactionFeedback=null; startButton=null; pauseButton=null; overlayParams=null }
+    private fun eventTypeName(type: Int): String = when (type) {
+        AccessibilityEvent.TYPE_VIEW_CLICKED -> "CLICK"
+        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "WINDOW"
+        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> "CONTENT"
+        AccessibilityEvent.TYPE_VIEW_SCROLLED -> "SCROLL"
+        AccessibilityEvent.TYPE_VIEW_FOCUSED -> "FOCUS"
+        else -> "TYPE_$type"
+    }
+    private fun dp(value:Int):Int=(value*resources.displayMetrics.density).toInt()
+    private fun startReplay(steps: List<PortalClickStep>, index: Int) {
+        if (index >= steps.size) {
+            replaying = false
+            notifyStatus("Portal login sequence replayed. Waiting for Android to validate Wi-Fi internet.")
+            return
+        }
+        if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this) || isWifiValidated()) {
+            replaying = false
+            return
+        }
+        replaying = true
+        val step = steps[index]
+        handler.postDelayed({
+            if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this) || isWifiValidated()) {
+                replaying = false
+                return@postDelayed
+            }
+            val root = rootInActiveWindow
+            if (root == null) {
+                replaying = false
+                replayedThisSession = false
+                notifyStatus("Portal replay paused: the sign-in page is not visible.")
+                return@postDelayed
+            }
+            try {
+                val clicked = clickRecordedTarget(root, step)
+                if (!clicked) {
+                    replaying = false
+                    replayedThisSession = false
+                    notifyStatus("Portal replay stopped: a recorded button could not be matched safely.")
+                    return@postDelayed
+                }
+            } finally {
+                root.recycle()
+            }
+            startReplay(steps, index + 1)
+        }, step.delayMs.coerceIn(0L, 30_000L))
+    }
+
+    private fun clickRecordedTarget(root: AccessibilityNodeInfo, step: PortalClickStep): Boolean {
+        fun findTargets(): MutableList<AccessibilityNodeInfo> {
+            val matches = mutableListOf<AccessibilityNodeInfo>()
+            if (step.viewId.isNotBlank()) {
+                try { matches.addAll(root.findAccessibilityNodeInfosByViewId(step.viewId)) } catch (_: Throwable) { }
+            }
+            if (matches.isEmpty() && step.text.isNotBlank()) {
+                try { matches.addAll(root.findAccessibilityNodeInfosByText(step.text)) } catch (_: Throwable) { }
+            }
+            val targets = mutableListOf<AccessibilityNodeInfo>()
+            matches.forEach { match ->
+                var candidate = AccessibilityNodeInfo.obtain(match)
+                for (depth in 0 until 5) {
+                    if (candidate.isClickable && candidate.isEnabled) break
+                    val parent = candidate.parent ?: break
+                    candidate.recycle()
+                    candidate = parent
+                }
+                if (candidate.isClickable && candidate.isEnabled) targets.add(candidate)
+                else candidate.recycle()
+            }
+            matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+            return targets
+        }
+
+        // WebView controls can expose misleading or duplicated accessibility
+        // selectors. Their recorded screen position is therefore the primary
+        // replay target; selectors remain the fallback for native controls.
+        if (step.xNorm in 0f..1f && step.yNorm in 0f..1f &&
+            (step.coordinateSource == "touch" ||
+                step.className.contains("WebView", true) ||
+                step.text.equals("WebView control", true) ||
+                step.viewId.isBlank())) {
+            if (dispatchRecordedTap(step)) return true
+        }
+
+        var targets = findTargets()
+        // A view-ID can resolve to a non-actionable label. If so, try the
+        // recorded label and climb to its clickable parent before giving up.
+        if (targets.isEmpty() && step.viewId.isNotBlank() && step.text.isNotBlank()) {
+            targets = findTargetsForText(root, step.text)
+        }
+        val uniqueTargets = targets.distinctBy { node ->
+            val bounds = android.graphics.Rect()
+            node.getBoundsInScreen(bounds)
+            "${node.viewIdResourceName.orEmpty()}|${bounds.flattenToString()}"
+        }
+        val success = if (uniqueTargets.size == 1) {
+            uniqueTargets.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } else false
+        targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
+        if (success) return true
+
+        // Last-resort coordinate replay for controls without usable selectors.
+        return dispatchRecordedTap(step)
+    }
+
+    private fun dispatchRecordedTap(step: PortalClickStep): Boolean {
+        if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) return false
+        val metrics = resources.displayMetrics
+        var normalizedX = step.xNorm
+        var normalizedY = step.yNorm
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation } catch (_: Exception) { step.displayRotation }
+        if (step.displayRotation in 0..3 && currentRotation in 0..3) {
+            when ((currentRotation - step.displayRotation + 4) % 4) {
+                1 -> { val oldX = normalizedX; normalizedX = 1f - normalizedY; normalizedY = oldX }
+                2 -> { normalizedX = 1f - normalizedX; normalizedY = 1f - normalizedY }
+                3 -> { val oldX = normalizedX; normalizedX = normalizedY; normalizedY = 1f - oldX }
+            }
+        }
+        val x = normalizedX.coerceIn(0f, 1f) * metrics.widthPixels
+        val y = normalizedY.coerceIn(0f, 1f) * metrics.heightPixels
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    private fun findTargetsForText(root: AccessibilityNodeInfo, text: String): MutableList<AccessibilityNodeInfo> {
+        val matches = try { root.findAccessibilityNodeInfosByText(text) } catch (_: Throwable) { emptyList() }
+        val targets = mutableListOf<AccessibilityNodeInfo>()
+        matches.forEach { match ->
+            var candidate = AccessibilityNodeInfo.obtain(match)
+            for (depth in 0 until 5) {
+                if (candidate.isClickable && candidate.isEnabled) break
+                val parent = candidate.parent ?: break
+                candidate.recycle()
+                candidate = parent
+            }
+            if (candidate.isClickable && candidate.isEnabled) targets.add(candidate)
+            else candidate.recycle()
+        }
+        matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+        return targets
+    }
+
+    private fun isWifiValidated(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.allNetworks.any { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+    }
+
+    private fun isWifiCaptivePortal(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        return cm.allNetworks.any { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        }
+    }
+
+    private fun collectText(node: AccessibilityNodeInfo): String {
+        val output = StringBuilder()
+        node.text?.let { output.append(it).append(' ') }
+        node.contentDescription?.let { output.append(it).append(' ') }
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try { output.append(collectText(child)) } finally { child.recycle() }
+        }
+        return output.toString()
+    }
+
+    private fun notifyPortalDetected() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAlertElapsedMs < ALERT_COOLDOWN_MS) return
+        lastAlertElapsedMs = now
+        notifyStatus("A captive portal was detected on your recorded Wi-Fi. Tap to open Maino WiFi Pilot.")
+    }
+
+    private fun notifyStatus(message: String) {
+        val openApp = PendingIntent.getActivity(
+            this, 73,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setContentTitle("Maino WiFi Pilot • Captive portal")
+            .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(PORTAL_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) { }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, "Wi-Fi portal automation", NotificationManager.IMPORTANCE_DEFAULT
+            ).apply { description = "Captive portal detection and login replay status" }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    override fun onInterrupt() { handler.removeCallbacksAndMessages(null); replaying=false }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        removeRecorderOverlay()
+        if(receiverRegistered) { try { unregisterReceiver(recorderCommandReceiver) } catch(_:Exception) { }; receiverRegistered=false }
+        if (wifiCallbackRegistered) {
+            try {
+                (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(wifiValidationCallback)
+            } catch (_: Exception) { }
+            wifiCallbackRegistered = false
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_REFRESH_RECORDER = "za.co.wifipilot.ai.action.REFRESH_PORTAL_RECORDER"
+        const val ACTION_STOP_RECORDER = "za.co.wifipilot.ai.action.STOP_PORTAL_RECORDER"
+        private const val CHANNEL_ID = "maino_wifi_portal_alerts"
+        private const val PORTAL_NOTIFICATION_ID = 74
+        private const val ALERT_COOLDOWN_MS = 120_000L
+        private const val REPLAY_RETRY_COOLDOWN_MS = 30_000L
+    }
+}
