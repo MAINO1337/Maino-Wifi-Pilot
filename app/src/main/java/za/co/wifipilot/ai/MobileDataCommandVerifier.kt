@@ -9,7 +9,7 @@ package za.co.wifipilot.ai
 internal object MobileDataCommandVerifier {
     fun telephonyReadback(dumpsys: String): String {
         val states = Regex(
-            """(?:mUserDataEnabled|mDataEnabled)\\s*[=:]\\s*(true|false)""",
+            """(?:mUserDataEnabled|mDataEnabled)\s*[=:]\s*(true|false)""",
             RegexOption.IGNORE_CASE
         ).findAll(dumpsys).map { it.groupValues[1].equals("true", ignoreCase = true) }
             .toSet()
