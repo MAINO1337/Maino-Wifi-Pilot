@@ -24,6 +24,8 @@ internal object WifiStabilizerEngine {
     const val RADIO_RECOVERY_FAILURE_THRESHOLD = 4
     const val RADIO_RECOVERY_MIN_RSSI_DBM = -75
     const val RADIO_RECOVERY_COOLDOWN_MS = 5 * 60_000L
+    const val RADIO_RECOVERY_WINDOW_MS = 30 * 60_000L
+    const val RADIO_RECOVERY_MAX_ATTEMPTS_PER_WINDOW = 2
     const val WEAK_SIGNAL_DBM = -80
 
     fun shouldAttemptRadioRecovery(
@@ -33,8 +35,10 @@ internal object WifiStabilizerEngine {
         failureStreak: Int,
         shizukuBridgeReady: Boolean,
         lastAttemptElapsedMs: Long?,
-        nowElapsedMs: Long
+        nowElapsedMs: Long,
+        attemptsInWindow: Int = 0
     ): Boolean {
+        if (attemptsInWindow >= RADIO_RECOVERY_MAX_ATTEMPTS_PER_WINDOW) return false
         if (!enabled || !shizukuBridgeReady ||
             state != SmartConnectivityPolicy.WifiState.NO_INTERNET ||
             rssiDbm !in RADIO_RECOVERY_MIN_RSSI_DBM..-1 ||

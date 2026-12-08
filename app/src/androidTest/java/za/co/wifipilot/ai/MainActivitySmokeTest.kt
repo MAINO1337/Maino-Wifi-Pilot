@@ -42,7 +42,7 @@ class MainActivitySmokeTest {
                     "ENABLE WI-FI STABILISER",
                     "SYSTEM TELEMETRY",
                     "SMART MOBILE DATA",
-                    "ADVANCED SYSTEM ACCESS",
+                    "System authorisation",
                     "PORTAL WORKFLOW",
                     "OPEN PORTAL RECORDER",
                     "STOP RECORDING  /  SAVE",

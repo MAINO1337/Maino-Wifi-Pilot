@@ -286,6 +286,12 @@ class NetworkWatchService : Service() {
                     val tracked = wifiNetworks.containsKey(candidate)
                     val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
                     val previous = prefs.getInt("wifi_keepalive_failure_streak", 0)
+                    if (wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) {
+                        prefs.edit()
+                            .putInt("wifi_radio_recovery_attempts_in_window", 0)
+                            .putLong("wifi_radio_recovery_window_start_elapsed", -1L)
+                            .apply()
+                    }
                     val failures = when {
                         !tracked -> previous
                         wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK -> 0
@@ -330,6 +336,11 @@ class NetworkWatchService : Service() {
         val now = SystemClock.elapsedRealtime()
         val lastAttempt = prefs.getLong("wifi_radio_recovery_last_attempt_elapsed", -1L)
             .takeIf { it >= 0L }
+        val storedWindowStart = prefs.getLong("wifi_radio_recovery_window_start_elapsed", -1L)
+        val windowIsCurrent = storedWindowStart >= 0L && now >= storedWindowStart &&
+            now - storedWindowStart < WifiStabilizerEngine.RADIO_RECOVERY_WINDOW_MS
+        val attemptsInWindow = if (windowIsCurrent)
+            prefs.getInt("wifi_radio_recovery_attempts_in_window", 0) else 0
         val eligible = WifiStabilizerEngine.shouldAttemptRadioRecovery(
             enabled = isWifiStabilizerEnabled(),
             state = wifiState,
@@ -337,21 +348,34 @@ class NetworkWatchService : Service() {
             failureStreak = failureStreak,
             shizukuBridgeReady = bridge != null,
             lastAttemptElapsedMs = lastAttempt,
-            nowElapsedMs = now
+            nowElapsedMs = now,
+            attemptsInWindow = attemptsInWindow
         )
         if (!eligible || !wifiRadioRecoveryInFlight.compareAndSet(false, true)) {
-            if (isWifiStabilizerEnabled() && wifiState == SmartConnectivityPolicy.WifiState.NO_INTERNET &&
-                failureStreak >= WifiStabilizerEngine.RADIO_RECOVERY_FAILURE_THRESHOLD && bridge == null) {
+            if (attemptsInWindow >= WifiStabilizerEngine.RADIO_RECOVERY_MAX_ATTEMPTS_PER_WINDOW) {
                 prefs.edit()
-                    .putString("wifi_radio_recovery_result", "SHIZUKU_AUTHORIZATION_REQUIRED")
-                    .putString("wifi_radio_recovery_detail", "Authorise Maino in Shizuku to enable controlled radio recovery.")
+                    .putString("wifi_radio_recovery_result", "CIRCUIT_BREAKER_OPEN")
+                    .putString("wifi_radio_recovery_detail", "Two radio recovery attempts were already made in the last 30 minutes. Further resets are blocked until Wi-Fi validates or the window expires.")
+                    .apply()
+            } else if (isWifiStabilizerEnabled() && wifiState == SmartConnectivityPolicy.WifiState.NO_INTERNET &&
+                failureStreak >= WifiStabilizerEngine.RADIO_RECOVERY_FAILURE_THRESHOLD && bridge == null) {
+                val permissionGranted = prefs.getBoolean("shizuku_permission_granted", false)
+                prefs.edit()
+                    .putString("wifi_radio_recovery_result",
+                        if (permissionGranted) "SHIZUKU_BRIDGE_CONNECTING" else "SHIZUKU_AUTHORIZATION_REQUIRED")
+                    .putString("wifi_radio_recovery_detail",
+                        if (permissionGranted) "Shizuku permission is granted; waiting for the UserService bridge."
+                        else "Authorise Maino in Shizuku to enable controlled radio recovery.")
                     .apply()
             }
             return
         }
 
-        // Persist the attempt before IPC so process death cannot cause a reset loop.
+        // Persist the attempt before IPC so process death cannot create a reset loop.
+        val nextWindowStart = if (windowIsCurrent) storedWindowStart else now
         prefs.edit()
+            .putLong("wifi_radio_recovery_window_start_elapsed", nextWindowStart)
+            .putInt("wifi_radio_recovery_attempts_in_window", attemptsInWindow + 1)
             .putLong("wifi_radio_recovery_last_attempt_elapsed", now)
             .putString("wifi_radio_recovery_result", "IN_PROGRESS")
             .putString("wifi_radio_recovery_detail", "Requesting controlled Wi-Fi radio cycle; waiting for system readback.")
@@ -817,7 +841,8 @@ class NetworkWatchService : Service() {
             else -> " • Shizuku unavailable"
         }
         val notificationText = if (!smartDataEnabled) {
-            "Smart Mobile Data OFF • Wi-Fi link monitoring active"
+            if (isWifiStabilizerEnabled()) "Wi-Fi stabiliser active • keep-alive and recovery monitoring"
+            else "Smart Mobile Data OFF • Wi-Fi link monitoring active"
         } else {
             decision.message + grace + route + systemControl + shizukuStatus
         }
@@ -832,6 +857,7 @@ class NetworkWatchService : Service() {
         mainHandler.removeCallbacks(policyRetryRunnable)
         mainHandler.removeCallbacks(shizukuRetryRunnable)
         mainHandler.removeCallbacks(linkSampleRunnable)
+        mainHandler.removeCallbacks(keepAliveRunnable)
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("monitor_running", false)
             .apply()

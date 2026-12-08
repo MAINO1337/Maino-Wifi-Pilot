@@ -530,7 +530,9 @@ class MainActivity : Activity() {
                 radioResult == "VERIFIED" -> "last radio cycle verified"
                 radioResult == "IN_PROGRESS" -> "radio cycle in progress"
                 radioResult == "SHIZUKU_AUTHORIZATION_REQUIRED" -> "Shizuku authorisation required"
-                shizukuBridgeReady -> "armed • requires 4 failed probes and strong signal"
+                radioResult == "SHIZUKU_BRIDGE_CONNECTING" -> "Shizuku bridge connecting"
+                radioResult == "CIRCUIT_BREAKER_OPEN" -> "reset limit reached • inspect router/upstream"
+                shizukuBridgeReady -> "armed • max 2 radio cycles per 30 minutes"
                 shizukuGranted -> "Shizuku bridge connecting"
                 else -> "requires Shizuku authorisation"
             })

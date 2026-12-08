@@ -55,4 +55,16 @@ class WifiStabilizerEngineTest {
     @Test fun radioRecoveryRejectsInvalidSignalTelemetry() {
         assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -127, 9, true, null, 100_000L))
     }
+    @Test fun radioRecoveryCircuitBreakerAllowsFirstAttempt() {
+        assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, null, 100_000L, 0))
+    }
+    @Test fun radioRecoveryCircuitBreakerAllowsSecondAttempt() {
+        assertTrue(WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 4, true, 100_000L, 400_000L, 1))
+    }
+    @Test fun radioRecoveryCircuitBreakerBlocksThirdAttemptInWindow() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.NO_INTERNET, -60, 9, true, 400_000L, 800_000L, 2))
+    }
+    @Test fun radioRecoveryNeverRunsWhenWifiIsDisconnected() {
+        assertEquals(false, WifiStabilizerEngine.shouldAttemptRadioRecovery(true, SmartConnectivityPolicy.WifiState.DISCONNECTED, -60, 9, true, null, 100_000L))
+    }
 }

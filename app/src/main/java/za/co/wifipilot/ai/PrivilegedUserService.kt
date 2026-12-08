@@ -14,8 +14,9 @@ class PrivilegedUserService : IUserService.Stub() {
         val sdk = runCommand("/system/bin/getprop", "ro.build.version.sdk")
         val mobile = runCommand("/system/bin/settings", "get", "global", "mobile_data")
         val telephony = runCommand("/system/bin/dumpsys", "telephony.registry")
+        val wifi = runCommand("/system/bin/cmd", "wifi", "status")
         val telephonyState = MobileDataCommandVerifier.telephonyReadback(telephony)
-        return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; mobile_data_setting=$mobile; telephony_readback=$telephonyState"
+        return "uid=$uid; pid=${Process.myPid()}; sdk=$sdk; wifi_status=$wifi; mobile_data_setting=$mobile; telephony_readback=$telephonyState"
     }
 
     override fun getWifiSystemStatus(): String {
