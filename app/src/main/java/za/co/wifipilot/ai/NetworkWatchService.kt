@@ -38,6 +38,8 @@ class NetworkWatchService : Service() {
     private var wifiRegistered = false
     @Volatile private var wifiState = SmartConnectivityPolicy.WifiState.DISCONNECTED
     @Volatile private var privilegedService: IUserService? = null
+    @Volatile private var privilegedBinder: IBinder? = null
+    @Volatile private var privilegedDeathRecipient: IBinder.DeathRecipient? = null
     @Volatile private var privilegedBinding = false
     @Volatile private var privilegedBindStartedAtMs = 0L
     @Volatile private var lastPolicyState: Boolean? = null
@@ -72,7 +74,11 @@ class NetworkWatchService : Service() {
             if (isSmartMobileDataEnabled() && privilegedService == null) {
                 if (privilegedBinding &&
                     SystemClock.elapsedRealtime() - privilegedBindStartedAtMs >= SHIZUKU_BIND_TIMEOUT_MS) {
-                    privilegedBinding = false
+                    // Detach a timed-out bind before retrying, preventing stale registrations.
+                    try { Shizuku.unbindUserService(userServiceArgs, userServiceConnection, true) } catch (_: Throwable) { }
+                    clearPrivilegedBridge()
+                    publishRuntimeStatus("BRIDGE_BIND_TIMEOUT")
+                    updateNotification()
                 }
                 bindPrivilegedService()
             }
@@ -86,29 +92,69 @@ class NetworkWatchService : Service() {
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            clearPrivilegedBridge()
+            privilegedBinder = binder
             privilegedService = IUserService.Stub.asInterface(binder)
             privilegedBinding = false
             lastPolicyState = null
-            publishRuntimeStatus("BRIDGE_CONNECTED")
-            scheduleMobileDataPolicy()
-            updateNotification()
+            val recipient = IBinder.DeathRecipient {
+                if (privilegedBinder === binder) {
+                    clearPrivilegedBridge(binder)
+                    publishRuntimeStatus("USER_SERVICE_BINDER_DIED")
+                    mainHandler.post {
+                        updateNotification()
+                        scheduleShizukuReconnect()
+                    }
+                }
+            }
+            privilegedDeathRecipient = recipient
+            try {
+                binder.linkToDeath(recipient, 0)
+                publishRuntimeStatus("BRIDGE_CONNECTED")
+                scheduleMobileDataPolicy()
+                updateNotification()
+            } catch (_: Throwable) {
+                clearPrivilegedBridge(binder)
+                publishRuntimeStatus("BRIDGE_LINK_TO_DEATH_FAILED")
+                scheduleShizukuReconnect()
+            }
         }
+
         override fun onServiceDisconnected(name: ComponentName) {
-            privilegedService = null
-            privilegedBinding = false
-            lastPolicyState = null
+            clearPrivilegedBridge()
             publishRuntimeStatus("BRIDGE_DISCONNECTED")
             updateNotification()
+            scheduleShizukuReconnect()
         }
+    }
+
+    /** Clears only the expected UserService Binder, avoiding stale death callbacks. */
+    private fun clearPrivilegedBridge(expectedBinder: IBinder? = null) {
+        val current = privilegedBinder
+        if (expectedBinder != null && current !== expectedBinder) return
+        val recipient = privilegedDeathRecipient
+        privilegedBinder = null
+        privilegedDeathRecipient = null
+        privilegedService = null
+        privilegedBinding = false
+        lastPolicyState = null
+        if (current != null && recipient != null) {
+            try { current.unlinkToDeath(recipient, 0) } catch (_: Throwable) { }
+        }
+    }
+
+    private fun scheduleShizukuReconnect() {
+        if (!isSmartMobileDataEnabled()) return
+        mainHandler.removeCallbacks(shizukuRetryRunnable)
+        mainHandler.postDelayed(shizukuRetryRunnable, SHIZUKU_RECONNECT_DELAY_MS)
     }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { if (isSmartMobileDataEnabled()) bindPrivilegedService() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        privilegedService = null
-        privilegedBinding = false
-        lastPolicyState = null
+        clearPrivilegedBridge()
         publishRuntimeStatus("SHIZUKU_BINDER_LOST")
         updateNotification()
+        scheduleShizukuReconnect()
     }
 
     private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
@@ -500,10 +546,9 @@ class NetworkWatchService : Service() {
                         "IPC_ERROR:${t.javaClass.simpleName}:${t.message ?: "privileged command failed"}".take(700)
                     )
                     .apply()
-                privilegedService = null
-                privilegedBinding = false
-                lastPolicyState = null
+                clearPrivilegedBridge()
                 publishRuntimeStatus("BRIDGE_CALL_FAILED")
+                scheduleShizukuReconnect()
             } finally {
                 synchronized(this) { policyQueued = false }
                 // Re-evaluate on the main thread after the in-flight command.
@@ -651,6 +696,7 @@ class NetworkWatchService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
+        private const val SHIZUKU_RECONNECT_DELAY_MS = 1_500L
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
