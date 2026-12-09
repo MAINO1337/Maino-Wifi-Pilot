@@ -59,6 +59,8 @@ internal class PortalGestureCaptureOverlay(
     }
     private var shown = false
     private var passThrough = false
+    var swallowedInjectedTouches: Int = 0
+        private set
     private var tracking = false
     private var shouldRecord = false
     private var downTime = 0L
@@ -117,6 +119,12 @@ internal class PortalGestureCaptureOverlay(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // AccessibilityService-injected gestures use TOOL_TYPE_UNKNOWN. If a window flag
+        // update is late, count and ignore them so the service can safely retry forwarding.
+        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_UNKNOWN) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowedInjectedTouches++
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 displayWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
