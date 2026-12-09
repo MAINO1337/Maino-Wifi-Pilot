@@ -215,6 +215,7 @@ class PortalInterventionActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_PORTAL_UI_CLOSED).setPackage(packageName))
         if (networkCallbackRegistered) {
             try { connectivity.unregisterNetworkCallback(networkCallback) } catch (_: Exception) { }
         }

@@ -64,6 +64,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private var lastAlertElapsedMs = 0L
     private var portalReplayWatchdog: Runnable? = null
     private var portalReplayWatchdogStartedElapsedMs = 0L
+    private var mainoPortalSurfaceReady = false
     private var wifiCallbackRegistered = false
     private var windowManager: WindowManager? = null
     private var recorderOverlay: View? = null
@@ -96,7 +97,11 @@ class PortalAccessibilityService : AccessibilityService() {
             when (intent?.action) {
                 ACTION_REFRESH_RECORDER -> syncRecorderOverlay()
                 ACTION_STOP_RECORDER -> stopRecordingAndSave()
-                ACTION_PORTAL_UI_READY -> beginPortalReplayWatchdog("MAINO_PORTAL_WEBVIEW_READY")
+                ACTION_PORTAL_UI_READY -> {
+                    mainoPortalSurfaceReady = true
+                    beginPortalReplayWatchdog("MAINO_PORTAL_WEBVIEW_READY")
+                }
+                ACTION_PORTAL_UI_CLOSED -> mainoPortalSurfaceReady = false
             }
         }
     }
@@ -302,6 +307,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun isPortalWindowVisible(root: AccessibilityNodeInfo, visibleText: String): Boolean {
         if (PortalTextDetector.isLikelyPortal(visibleText)) return true
         val foregroundPackage = root.packageName?.toString().orEmpty()
+        if (foregroundPackage == packageName && mainoPortalSurfaceReady) return true
         // Some Android captive-portal WebViews expose no useful text. In that case
         // accept only the platform captive-portal package, never an arbitrary app.
         return foregroundPackage.contains("captiveportal", ignoreCase = true) && isWifiCaptivePortal()
@@ -1246,6 +1252,7 @@ class PortalAccessibilityService : AccessibilityService() {
         const val ACTION_REFRESH_RECORDER = "za.co.wifipilot.ai.action.REFRESH_PORTAL_RECORDER"
         const val ACTION_STOP_RECORDER = "za.co.wifipilot.ai.action.STOP_PORTAL_RECORDER"
         const val ACTION_PORTAL_UI_READY = "za.co.wifipilot.ai.action.PORTAL_UI_READY"
+        const val ACTION_PORTAL_UI_CLOSED = "za.co.wifipilot.ai.action.PORTAL_UI_CLOSED"
         private const val CHANNEL_ID = "maino_wifi_portal_alerts"
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
