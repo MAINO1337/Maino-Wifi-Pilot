@@ -97,7 +97,7 @@ class PortalSimulationActivity : Activity() {
                 13f, white
             ).apply { gravity = Gravity.START; setPadding(0, 0, 0, dp(18)) })
         }
-        terms.addView(termsContent, ScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        terms.addView(termsContent, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(terms, LinearLayout.LayoutParams(-1, dp(210)).apply { topMargin = dp(6) })
         page.addView(CheckBox(this).apply {
             id = R.id.portal_remember_device
