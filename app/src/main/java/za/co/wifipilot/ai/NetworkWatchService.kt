@@ -198,7 +198,7 @@ class NetworkWatchService : Service() {
                 else -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             }
             wifiNetworks[network] = state
-            recomputeWifiState()
+            recomputeWifiState(network)
             if (state == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
                 probeForCaptivePortal(network)
             }
@@ -221,7 +221,7 @@ class NetworkWatchService : Service() {
                     wifiNetworks.containsKey(network) &&
                     wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
                     wifiNetworks[network] = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
-                    recomputeWifiState()
+                    recomputeWifiState(network)
                 }
             } catch (_: Throwable) {
                 // A timeout, DNS failure or blocked probe is inconclusive; Android's
@@ -242,7 +242,7 @@ class NetworkWatchService : Service() {
         }
     }
 
-    private fun recomputeWifiState() {
+    private fun recomputeWifiState(portalNetwork: Network? = null) {
         val previousState = wifiState
         wifiState = when {
             wifiNetworks.values.any { it == SmartConnectivityPolicy.WifiState.INTERNET_OK } ->
@@ -264,7 +264,10 @@ class NetworkWatchService : Service() {
                 .putLong("last_wifi_transition_elapsed", SystemClock.elapsedRealtime())
                 .apply()
             if (wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
-                mainHandler.post { handleCaptivePortalDetected(previousState) }
+                val affectedNetwork = portalNetwork ?: wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key
+                mainHandler.post { handleCaptivePortalDetected(previousState, affectedNetwork) }
             } else if (wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) {
                 getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
                 getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
@@ -282,7 +285,7 @@ class NetworkWatchService : Service() {
      * Android 10+ can block activities launched from a background service; in
      * that case the high-priority notification remains the user-visible route.
      */
-    private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState) {
+    private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState, portalNetwork: Network? = null) {
         val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) return
         if (prefs.getBoolean("portal_intervention_pending", false)) return
@@ -297,8 +300,13 @@ class NetworkWatchService : Service() {
             .putString("portal_intervention_previous_state", previousState.name)
             .apply()
 
-        val openSignIn = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(PORTAL_TRIGGER_URL))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openSignIn = Intent(this, PortalInterventionActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .apply {
+                (portalNetwork ?: wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key)?.let { putExtra(PortalInterventionActivity.EXTRA_WIFI_NETWORK, it) }
+            }
         val signInPendingIntent = PendingIntent.getActivity(
             this,
             PORTAL_INTERVENTION_REQUEST_CODE,
@@ -604,7 +612,9 @@ class NetworkWatchService : Service() {
             if (prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true) &&
                 wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
                 prefs.edit().putBoolean("portal_intervention_pending", false).apply()
-                handleCaptivePortalDetected(SmartConnectivityPolicy.WifiState.NO_INTERNET)
+                handleCaptivePortalDetected(SmartConnectivityPolicy.WifiState.NO_INTERNET, wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key)
             } else if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) {
                 prefs.edit().putBoolean("portal_intervention_pending", false).apply()
                 getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
@@ -995,7 +1005,6 @@ class NetworkWatchService : Service() {
         private const val PORTAL_INTERVENTION_REQUEST_CODE = 7501
         private const val PORTAL_INTERVENTION_COOLDOWN_MS = 120_000L
         private const val PORTAL_DETECTION_RETRY_MS = 20_000L
-        private const val PORTAL_TRIGGER_URL = "http://neverssl.com/"
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
         private const val SHIZUKU_RECONNECT_DELAY_MS = 1_500L
