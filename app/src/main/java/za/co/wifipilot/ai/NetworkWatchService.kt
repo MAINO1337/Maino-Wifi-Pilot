@@ -463,6 +463,22 @@ class NetworkWatchService : Service() {
             now - storedWindowStart < WifiStabilizerEngine.RADIO_RECOVERY_WINDOW_MS
         val attemptsInWindow = if (windowIsCurrent)
             prefs.getInt("wifi_radio_recovery_attempts_in_window", 0) else 0
+        val diagnosisElapsed = prefs.getLong("wifi_link_fault_updated_elapsed", -1L)
+        val diagnosisIsFresh = diagnosisElapsed >= 0L && now >= diagnosisElapsed &&
+            now - diagnosisElapsed <= LINK_DIAGNOSIS_MAX_AGE_MS
+        val diagnosedFault = if (diagnosisIsFresh) {
+            prefs.getString("wifi_link_fault", null)?.let { raw ->
+                runCatching { WifiLinkFaultClassifier.Fault.valueOf(raw) }.getOrNull()
+            }
+        } else null
+        if (!WifiRadioRecoveryPolicy.shouldAttemptForFault(diagnosedFault)) {
+            prefs.edit()
+                .putString("wifi_radio_recovery_result", "SKIPPED_FAULT_NOT_RADIO_RECOVERABLE")
+                .putString("wifi_radio_recovery_detail",
+                    "Radio cycle skipped: fresh link diagnosis is ${diagnosedFault?.name}. Resolve the diagnosed portal, DNS, route or upstream fault instead of cycling Wi-Fi.")
+                .apply()
+            return
+        }
         val eligible = WifiStabilizerEngine.shouldAttemptRadioRecovery(
             enabled = isWifiStabilizerEnabled(),
             state = wifiState,
