@@ -329,7 +329,7 @@ class NetworkWatchService : Service() {
             )
             .setCategory(Notification.CATEGORY_ERROR)
             .setPriority(Notification.PRIORITY_HIGH)
-            .setAutoCancel(true)
+            .setAutoCancel(false)
             .build()
 
         try {
