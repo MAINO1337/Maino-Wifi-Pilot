@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [development/captive-portal-floating-recorder]
+    branches: [development/captive-portal-floating-recorder, development/gesture-recorder-ui-refresh]
     paths:
       - 'app/**'
       - 'build.gradle*'
