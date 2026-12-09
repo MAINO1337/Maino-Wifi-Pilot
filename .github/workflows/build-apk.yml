@@ -16,7 +16,8 @@ permissions:
 
 concurrency:
   group: maino-apk-${{ github.ref }}
-  cancel-in-progress: false
+  # APK builds are replaceable: the newest source commit supersedes older queued/running builds.
+  cancel-in-progress: true
 
 jobs:
   build-apk:
