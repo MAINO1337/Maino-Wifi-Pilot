@@ -51,6 +51,12 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
 - Accessibility-based captive-portal detection and user-approved gesture recording/replay.
+- Multi-pointer touch capture and replay (subject to Android's maximum simultaneous-stroke limit).
+- Gesture replay waits for Android's completion callback, retries failed/cancelled dispatches with bounded backoff, and times out missing callbacks instead of racing ahead.
+- Workflow capacity increased from 12 to 60 ordered actions; older saved workflows remain readable.
+- HTML-aware captive-portal form analysis using JSoup, informed by Apache-2.0 WiFiAfterConnect form/handler patterns. It identifies login and terms forms without reading field values or submitting credentials.
+- HTTPS Wi-Fi-bound 204 probe with the required INTERNET permission; the app does not enable global cleartext traffic.
+- Adaptive launcher icon for the Android home screen.
 - Floating recorder overlay with drag handle, elapsed timer, captured-action counter, pause/resume, minimise/expand and Stop & Save controls. The overlay is provided by the enabled Accessibility Service and remains available while the user navigates Android screens.
 - A transparent pass-through capture layer records one-finger taps, long presses and sampled swipe paths, then forwards each gesture to the portal with Android's Accessibility gesture API. The floating controls stay above the capture layer.
 - Checkable controls are enriched with their exposed checked state and selector where Android provides it, allowing replay to avoid toggling a checkbox that is already in the desired state.
@@ -73,7 +79,8 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Cannot guarantee stronger-network roaming; Android controls saved-network selection.
 - Android owns captive-portal presentation. Maino cannot guarantee launching another app's portal screen invisibly from the background; Android 10+ background-activity restrictions apply. If the system does not present the portal UI, the user must open the Android Internet panel / sign-in notification.
 - Accessibility replay is visible-UI automation, not hidden browser control. It requires the user to enable Maino's Accessibility Service and explicitly enable auto replay.
-- Gesture capture v1 supports one finger. Multi-touch pinch/zoom gestures are not recorded. Coordinates are normalized to the display and may need re-recording if the portal layout or orientation changes substantially.
+- Multi-touch replay is bounded by Android's accessibility gesture stroke/duration limits. Some portals may ignore synthetic pinch/zoom or multi-pointer actions; physical-device verification is still required.
+- The HTML form analyzer currently identifies form structure only. It does not automatically enter credentials or submit login forms; the existing visible-UI recorder/replay remains the safe login workflow. Coordinates are normalized to the display and may need re-recording if the portal layout or orientation changes substantially.
 - The recorded workflow is stored locally in app-private preferences. It contains selectors and timing only; no credentials are stored or replayed. Networks requiring username/password entry are not supported by this click-only recorder.
 - Portal matching is heuristic and depends on accessible text and stable button selectors. Some captive portals may not expose controls to Accessibility or may change their layout.
 - A successful replay is not assumed to mean success: Android's validated-Wi-Fi capability is the completion signal. Physical testing against the work portal and the HONOR GFY-LX2 is still required.
@@ -82,3 +89,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 ## Build
 
 The GitHub Actions workflow runs unit tests, an Android emulator smoke test, then builds and uploads the debug APK. Download it from the successful workflow run's Artifacts section.
+
+## Open-source integrations
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `third_party/licenses/` for source attributions and license texts. Compatible MIT and Apache-2.0 patterns have been adapted; GPL-3.0 code was reviewed but not copied without a project licensing decision.
