@@ -229,7 +229,9 @@ class NetworkWatchService : Service() {
         val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
         val now = SystemClock.elapsedRealtime()
         val dnsSampleElapsed = prefs.getLong("wifi_dns_probe_updated_elapsed", -1L)
-        val dnsSampleFresh = dnsSampleElapsed >= 0L && now >= dnsSampleElapsed &&
+        val dnsSampleNetwork = prefs.getLong("wifi_dns_probe_network_handle", -1L)
+        val dnsSampleFresh = dnsSampleNetwork == network.networkHandle &&
+            dnsSampleElapsed >= 0L && now >= dnsSampleElapsed &&
             now - dnsSampleElapsed <= DNS_PROBE_FRESHNESS_MS
         val dnsSucceeded = if (dnsSampleFresh) when (prefs.getString("wifi_dns_probe_result", null)) {
             "RESOLVED" -> true
@@ -270,9 +272,21 @@ class NetworkWatchService : Service() {
         val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
         val now = SystemClock.elapsedRealtime()
         val last = prefs.getLong("wifi_dns_probe_last_attempt_elapsed", -1L)
-        if (last >= 0L && now >= last && now - last < DNS_PROBE_INTERVAL_MS) return
+        val previousNetwork = prefs.getLong("wifi_dns_probe_network_handle", -1L)
+        if (previousNetwork != network.networkHandle) {
+            prefs.edit()
+                .putInt("wifi_dns_probe_failure_streak", 0)
+                .putString("wifi_dns_probe_result", "INCONCLUSIVE")
+                .putLong("wifi_dns_probe_network_handle", network.networkHandle)
+                .apply()
+        }
+        if (previousNetwork == network.networkHandle && last >= 0L &&
+            now >= last && now - last < DNS_PROBE_INTERVAL_MS) return
         if (!dnsProbeInFlight.add(network)) return
-        prefs.edit().putLong("wifi_dns_probe_last_attempt_elapsed", now).apply()
+        prefs.edit()
+            .putLong("wifi_dns_probe_last_attempt_elapsed", now)
+            .putLong("wifi_dns_probe_network_handle", network.networkHandle)
+            .apply()
         dnsProbeExecutor.execute {
             val resolved = try {
                 network.getAllByName(DNS_PROBE_HOSTNAME).isNotEmpty()
