@@ -30,6 +30,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Records safe one-finger gesture paths and accessible control metadata, then replays
@@ -712,27 +713,26 @@ class PortalAccessibilityService : AccessibilityService() {
         layer: PortalGestureCaptureOverlay,
         retryCount: Int
     ) {
-        val metrics = resources.displayMetrics
-        val path = Path()
-        val first = gesture.points.first()
-        path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
-        gesture.points.drop(1).forEach { point ->
-            path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: -1 }
+            catch (_: Exception) { -1 }
+        val description = buildGestureDescription(
+            gesture.points, gesture.durationMs, currentRotation, currentRotation
+        )
+        if (description == null) {
+            layer.setPassThrough(false)
+            notifyStatus("The captured gesture could not be forwarded by Android.")
+            return
         }
-        val duration = gesture.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
-        val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
         val swallowedBefore = layer.swallowedInjectedTouches
-        val dispatched = try {
+        val accepted = try {
             dispatchGesture(
-                GestureDescription.Builder().addStroke(stroke).build(),
+                description,
                 object : AccessibilityService.GestureResultCallback() {
                     private fun finishForwarding() {
                         if (gestureCaptureOverlay !== layer) return
                         val wasSwallowed = layer.swallowedInjectedTouches != swallowedBefore
                         if (wasSwallowed && retryCount == 0) {
-                            // Match Quick Replay's proven retry pattern: the overlay may need
-                            // another frame to apply FLAG_NOT_TOUCHABLE before injection.
-                            handler.postDelayed({ dispatchCapturedGesture(gesture, layer, retryCount = 1) }, 90L)
+                            handler.postDelayed({ dispatchCapturedGesture(gesture, layer, retryCount = 1) }, 100L)
                         } else {
                             if (wasSwallowed) {
                                 notifyStatus("Android intercepted a forwarded portal gesture. Try recording that action again.")
@@ -749,7 +749,10 @@ class PortalAccessibilityService : AccessibilityService() {
             notifyStatus("Android blocked gesture forwarding: ${error.message ?: "accessibility gesture unavailable"}.")
             false
         }
-        if (!dispatched && gestureCaptureOverlay === layer) layer.setPassThrough(false)
+        if (!accepted && gestureCaptureOverlay === layer) {
+            if (retryCount == 0) handler.postDelayed({ dispatchCapturedGesture(gesture, layer, 1) }, 100L)
+            else layer.setPassThrough(false)
+        }
     }
 
     private fun updateRecorderOverlay() {
@@ -784,7 +787,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun startReplay(steps: List<PortalClickStep>, index: Int) {
         if (index >= steps.size) {
             replaying = false
-            notifyStatus("Portal login sequence replayed. Waiting for Android to validate Wi-Fi internet.")
+            notifyStatus("Portal sequence completed. Waiting for Android to validate Wi-Fi internet.")
             return
         }
         if (!store.autoReplayEnabled || !store.isCurrentWifiProfile(this) || isWifiValidated()) {
@@ -805,135 +808,234 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal replay paused: the sign-in page is not visible.")
                 return@postDelayed
             }
-            try {
-                val clicked = clickRecordedTarget(root, step)
-                if (!clicked) {
+            performRecordedStep(root, step) { success ->
+                if (!success) {
                     replaying = false
                     replayedThisSession = false
-                    notifyStatus("Portal replay stopped: a recorded button could not be matched safely.")
-                    return@postDelayed
+                    notifyStatus("Portal replay stopped: Android could not complete a recorded action safely.")
+                } else if (store.autoReplayEnabled && store.isCurrentWifiProfile(this) && !isWifiValidated()) {
+                    startReplay(steps, index + 1)
+                } else {
+                    replaying = false
                 }
-            } finally {
-                root.recycle()
             }
-            startReplay(steps, index + 1)
+            root.recycle()
         }, step.delayMs.coerceIn(0L, 30_000L))
     }
 
-    private fun clickRecordedTarget(root: AccessibilityNodeInfo, step: PortalClickStep): Boolean {
-        fun findTargets(): MutableList<AccessibilityNodeInfo> {
-            val matches = mutableListOf<AccessibilityNodeInfo>()
-            if (step.viewId.isNotBlank()) {
-                try { matches.addAll(root.findAccessibilityNodeInfosByViewId(step.viewId)) } catch (_: Throwable) { }
-            }
-            if (matches.isEmpty() && step.text.isNotBlank()) {
-                try { matches.addAll(root.findAccessibilityNodeInfosByText(step.text)) } catch (_: Throwable) { }
-            }
-            val targets = mutableListOf<AccessibilityNodeInfo>()
-            matches.forEach { match ->
-                var candidate = AccessibilityNodeInfo.obtain(match)
-                for (depth in 0 until 5) {
-                    if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) break
-                    val parent = candidate.parent ?: break
-                    candidate.recycle()
-                    candidate = parent
-                }
-                if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) targets.add(candidate)
-                else candidate.recycle()
-            }
-            matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
-            return targets
+    /**
+     * Selector-first replay for ordinary controls; gesture actions wait for Android's completion
+     * callback before the next step. This avoids the old race where accepted swipes were followed
+     * immediately by the next click while the first stroke was still running.
+     */
+    private fun performRecordedStep(
+        root: AccessibilityNodeInfo,
+        step: PortalClickStep,
+        completion: (Boolean) -> Unit
+    ) {
+        val continuous = step.actionType in setOf("LONG_PRESS", "SWIPE", "MULTI_TOUCH")
+        if (continuous && step.path.isNotEmpty()) {
+            dispatchRecordedGestureWithRetry(step, 0, completion)
+            return
         }
 
-        // Continuous actions must replay as strokes. Native taps/toggles prefer selectors;
-        // coordinate paths are the fallback for WebViews or controls without stable IDs.
-        if (step.actionType in setOf("LONG_PRESS", "SWIPE", "MULTI_TOUCH") && step.path.isNotEmpty()) {
-            return dispatchRecordedGesture(step)
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        if (step.viewId.isNotBlank()) {
+            try { matches.addAll(root.findAccessibilityNodeInfosByViewId(step.viewId)) } catch (_: Throwable) { }
         }
-        val coordinateFirst = step.coordinateSource == "touch" ||
-            step.className.contains("WebView", true) ||
-            step.text.equals("WebView control", true) ||
-            (step.viewId.isBlank() && step.text.isBlank())
-        if (coordinateFirst && step.path.isNotEmpty() && step.actionType != "TOGGLE") {
-            if (dispatchRecordedGesture(step)) return true
+        if (matches.isEmpty() && step.text.isNotBlank()) {
+            try { matches.addAll(root.findAccessibilityNodeInfosByText(step.text)) } catch (_: Throwable) { }
         }
 
-        var targets = findTargets()
-        if (targets.isEmpty() && step.viewId.isNotBlank() && step.text.isNotBlank()) {
-            targets = findTargetsForText(root, step.text)
+        val targets = mutableListOf<AccessibilityNodeInfo>()
+        matches.forEach { match ->
+            var candidate = AccessibilityNodeInfo.obtain(match)
+            for (depth in 0 until 5) {
+                if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) break
+                val parent = candidate.parent ?: break
+                candidate.recycle()
+                candidate = parent
+            }
+            if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) targets.add(candidate)
+            else candidate.recycle()
         }
+        matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
+
         val uniqueTargets = targets.distinctBy { node ->
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
             "${node.viewIdResourceName.orEmpty()}|${bounds.flattenToString()}"
         }
-        val success = if (uniqueTargets.size == 1) {
+        if (uniqueTargets.size > 1) {
+            targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
+            completion(false)
+            return
+        }
+        if (uniqueTargets.size == 1) {
             val target = uniqueTargets.single()
-            if (step.actionType == "TOGGLE" && step.isChecked != null &&
-                target.isCheckable && target.isChecked == step.isChecked) true
-            else target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        } else false
+            val alreadyCorrect = step.actionType == "TOGGLE" && step.isChecked != null &&
+                target.isCheckable && target.isChecked == step.isChecked
+            val clicked = alreadyCorrect || target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
+            if (clicked) {
+                // Allow the portal's page transition/DOM update to settle before the next action.
+                handler.postDelayed({ completion(true) }, 180L)
+            } else if (step.path.isNotEmpty()) {
+                dispatchRecordedGestureWithRetry(step, 0, completion)
+            } else {
+                completion(false)
+            }
+            return
+        }
         targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
-        if (success) return true
 
-        // Multiple matches are ambiguous: stop rather than risk clicking the wrong portal control.
-        if (uniqueTargets.size > 1) return false
-        if (step.path.isNotEmpty()) return dispatchRecordedGesture(step)
-        return dispatchRecordedTap(step)
+        if (step.path.isNotEmpty()) {
+            dispatchRecordedGestureWithRetry(step, 0, completion)
+        } else {
+            dispatchRecordedTapWithRetry(step, 0, completion)
+        }
     }
 
-    private fun dispatchRecordedGesture(step: PortalClickStep): Boolean {
-        if (step.path.isEmpty()) return dispatchRecordedTap(step)
-        val metrics = resources.displayMetrics
-        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation } catch (_: Exception) { step.displayRotation }
-        val adjustedPoints = step.path.map { point ->
-            var x = point.xNorm
-            var y = point.yNorm
-            if (step.displayRotation in 0..3 && currentRotation in 0..3) {
-                when ((currentRotation - step.displayRotation + 4) % 4) {
-                    1 -> { val oldX = x; x = 1f - y; y = oldX }
-                    2 -> { x = 1f - x; y = 1f - y }
-                    3 -> { val oldX = x; x = y; y = 1f - oldX }
+    private fun dispatchRecordedGestureWithRetry(
+        step: PortalClickStep,
+        attempt: Int,
+        completion: (Boolean) -> Unit
+    ) {
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation }
+            catch (_: Exception) { step.displayRotation }
+        val gesture = buildGestureDescription(step.path, step.durationMs, step.displayRotation, currentRotation)
+        if (gesture == null) {
+            completion(false)
+            return
+        }
+        dispatchGestureWithRetry(gesture, attempt, completion)
+    }
+
+    private fun dispatchRecordedTapWithRetry(
+        step: PortalClickStep,
+        attempt: Int,
+        completion: (Boolean) -> Unit
+    ) {
+        if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) {
+            completion(false)
+            return
+        }
+        val point = PortalGesturePoint(step.xNorm, step.yNorm, 0L, 0)
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation }
+            catch (_: Exception) { step.displayRotation }
+        val gesture = buildGestureDescription(listOf(point), 90L, step.displayRotation, currentRotation)
+        if (gesture == null) {
+            completion(false)
+            return
+        }
+        dispatchGestureWithRetry(gesture, attempt, completion)
+    }
+
+    /**
+     * MIT SpeedClicker-inspired dispatch discipline: bounded retries, increasing backoff,
+     * callback timeout protection and no replay backlog after an OEM drops a callback.
+     */
+    private fun dispatchGestureWithRetry(
+        gesture: GestureDescription,
+        attempt: Int,
+        completion: (Boolean) -> Unit
+    ) {
+        if (attempt >= MAX_GESTURE_DISPATCH_ATTEMPTS) {
+            completion(false)
+            return
+        }
+        val settled = AtomicBoolean(false)
+        lateinit var timeout: Runnable
+        val settle: (Boolean) -> Unit = { succeeded ->
+            if (settled.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeout)
+                if (succeeded) {
+                    completion(true)
+                } else if (attempt + 1 < MAX_GESTURE_DISPATCH_ATTEMPTS) {
+                    val backoff = GESTURE_RETRY_DELAYS_MS[
+                        attempt.coerceIn(0, GESTURE_RETRY_DELAYS_MS.lastIndex)
+                    ]
+                    handler.postDelayed({ dispatchGestureWithRetry(gesture, attempt + 1, completion) }, backoff)
+                } else {
+                    completion(false)
                 }
             }
-            x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         }
-        val path = Path()
-        val first = adjustedPoints.first()
-        path.moveTo(first.first * metrics.widthPixels, first.second * metrics.heightPixels)
-        adjustedPoints.drop(1).forEach { point ->
-            path.lineTo(point.first * metrics.widthPixels, point.second * metrics.heightPixels)
+        timeout = Runnable { settle(false) }
+        val accepted = try {
+            dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(description: GestureDescription?) = settle(true)
+                    override fun onCancelled(description: GestureDescription?) = settle(false)
+                },
+                handler
+            )
+        } catch (_: Throwable) {
+            false
         }
-        val duration = step.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
-        return dispatchGesture(
-            GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-                .build(),
-            null,
-            null
-        )
+        if (!accepted) {
+            settle(false)
+        } else {
+            handler.postDelayed(timeout, GESTURE_CALLBACK_TIMEOUT_MS)
+        }
     }
 
-    private fun dispatchRecordedTap(step: PortalClickStep): Boolean {
-        if (step.xNorm !in 0f..1f || step.yNorm !in 0f..1f) return false
+    private fun buildGestureDescription(
+        points: List<PortalGesturePoint>,
+        requestedDurationMs: Long,
+        sourceRotation: Int,
+        currentRotation: Int
+    ): GestureDescription? {
+        if (points.isEmpty()) return null
+        val groups = points.groupBy { it.pointerId }.values
+        val maxStrokes = GestureDescription.getMaxStrokeCount()
+        if (groups.isEmpty() || groups.size > maxStrokes) return null
+
+        val maxDuration = GestureDescription.getMaxGestureDuration().toLong().coerceAtLeast(40L)
+        val minTime = points.minOf { it.timeMs }
+        val maxTime = maxOf(points.maxOf { it.timeMs }, minTime + requestedDurationMs.coerceAtLeast(40L))
+        val rawSpan = (maxTime - minTime).coerceAtLeast(40L)
+        val scale = if (rawSpan > maxDuration) maxDuration.toDouble() / rawSpan.toDouble() else 1.0
         val metrics = resources.displayMetrics
-        var normalizedX = step.xNorm
-        var normalizedY = step.yNorm
-        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation } catch (_: Exception) { step.displayRotation }
-        if (step.displayRotation in 0..3 && currentRotation in 0..3) {
-            when ((currentRotation - step.displayRotation + 4) % 4) {
-                1 -> { val oldX = normalizedX; normalizedX = 1f - normalizedY; normalizedY = oldX }
-                2 -> { normalizedX = 1f - normalizedX; normalizedY = 1f - normalizedY }
-                3 -> { val oldX = normalizedX; normalizedX = normalizedY; normalizedY = 1f - oldX }
+        val builder = GestureDescription.Builder()
+
+        groups.forEach { rawGroup ->
+            val group = rawGroup.sortedBy { it.timeMs }
+            if (group.isEmpty()) return@forEach
+            val path = Path()
+            val first = group.first()
+            val firstPosition = rotateGesturePoint(first.xNorm, first.yNorm, sourceRotation, currentRotation)
+            path.moveTo(firstPosition.first * metrics.widthPixels, firstPosition.second * metrics.heightPixels)
+            group.drop(1).forEach { point ->
+                val position = rotateGesturePoint(point.xNorm, point.yNorm, sourceRotation, currentRotation)
+                path.lineTo(position.first * metrics.widthPixels, position.second * metrics.heightPixels)
+            }
+            val startMs = ((first.timeMs - minTime) * scale).toLong().coerceAtLeast(0L)
+            val groupSpan = (group.last().timeMs - first.timeMs).coerceAtLeast(1L)
+            val duration = (groupSpan * scale).toLong().coerceIn(40L, maxDuration)
+            if (group.size == 1) path.lineTo(firstPosition.first * metrics.widthPixels, firstPosition.second * metrics.heightPixels)
+            builder.addStroke(GestureDescription.StrokeDescription(path, startMs, duration))
+        }
+        return try { builder.build() } catch (_: Throwable) { null }
+    }
+
+    private fun rotateGesturePoint(
+        originalX: Float,
+        originalY: Float,
+        sourceRotation: Int,
+        currentRotation: Int
+    ): Pair<Float, Float> {
+        var x = originalX
+        var y = originalY
+        if (sourceRotation in 0..3 && currentRotation in 0..3) {
+            when ((currentRotation - sourceRotation + 4) % 4) {
+                1 -> { val oldX = x; x = 1f - y; y = oldX }
+                2 -> { x = 1f - x; y = 1f - y }
+                3 -> { val oldX = x; x = y; y = 1f - oldX }
             }
         }
-        val x = normalizedX.coerceIn(0f, 1f) * metrics.widthPixels
-        val y = normalizedY.coerceIn(0f, 1f) * metrics.heightPixels
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
-            .build()
-        return dispatchGesture(gesture, null, null)
+        return x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
     }
 
     private fun findTargetsForText(root: AccessibilityNodeInfo, text: String): MutableList<AccessibilityNodeInfo> {
@@ -1044,5 +1146,8 @@ class PortalAccessibilityService : AccessibilityService() {
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
         private const val REPLAY_RETRY_COOLDOWN_MS = 30_000L
+        private const val MAX_GESTURE_DISPATCH_ATTEMPTS = 4
+        private const val GESTURE_CALLBACK_TIMEOUT_MS = 2_500L
+        private val GESTURE_RETRY_DELAYS_MS = longArrayOf(120L, 260L, 520L)
     }
 }
