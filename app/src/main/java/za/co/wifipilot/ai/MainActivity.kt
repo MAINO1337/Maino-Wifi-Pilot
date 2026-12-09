@@ -106,20 +106,19 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         portalWorkflowStore = PortalWorkflowStore(this)
 
-        // Dark operations-console palette: restrained cyan telemetry, amber warnings,
-        // high-contrast controls and no decorative clutter.
-        window.statusBarColor = 0xFF080E18.toInt()
-        window.navigationBarColor = 0xFF080E18.toInt()
+        // Fallout-inspired retro-futurist terminal console.
+        window.statusBarColor = 0xFF07130D.toInt()
+        window.navigationBarColor = 0xFF07130D.toInt()
         window.decorView.systemUiVisibility = 0
 
-        val bg = 0xFF070C14.toInt()
-        val panel = 0xFF101B2A.toInt()
-        val panelRaised = 0xFF1A2A3D.toInt()
-        val cyan = 0xFF5DE1F2.toInt()
-        val muted = 0xFF93A8BD.toInt()
-        val white = 0xFFF1F6FC.toInt()
-        val line = 0xFF294158.toInt()
-        val green = 0xFF67DDB0.toInt()
+        val bg = 0xFF080E0A.toInt()
+        val panel = 0xFF101B13.toInt()
+        val panelRaised = 0xFF1A2A1D.toInt()
+        val phosphor = 0xFF8CFF9B.toInt()
+        val amber = 0xFFFFC66D.toInt()
+        val muted = 0xFF9AB39B.toInt()
+        val white = 0xFFE6F3E5.toInt()
+        val line = 0xFF38533A.toInt()
 
         fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
         fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
@@ -127,67 +126,47 @@ class MainActivity : Activity() {
                 this.text = value
                 textSize = size
                 setTextColor(color)
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                typeface = android.graphics.Typeface.create("monospace",
+                    if (bold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 includeFontPadding = false
             }
-        fun panel(): LinearLayout = LinearLayout(this).apply {
+        fun card(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(15), dp(16), dp(15))
+            setPadding(dp(14), dp(13), dp(14), dp(13))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(panel)
-                cornerRadius = dp(18).toFloat()
+                cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), line)
             }
         }
-        fun addGap(parent: LinearLayout, height: Int = 12) {
+        fun gap(parent: LinearLayout, height: Int = 12) {
             parent.addView(android.view.View(this), LinearLayout.LayoutParams(1, dp(height)))
         }
-        fun section(parent: LinearLayout, number: String, name: String, hint: String) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            row.addView(text(number, 10f, cyan, true).apply {
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(0xFF142C40.toInt())
-                    cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), 0xFF31566D.toInt())
-                }
-                setPadding(dp(8), dp(5), dp(8), dp(5))
-            })
-            val labels = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(11), 0, 0, 0)
-            }
-            labels.addView(text(name.uppercase(), 12f, white, true))
-            labels.addView(text(hint, 11f, muted))
-            row.addView(labels)
-            parent.addView(row)
-            addGap(parent, 9)
+        fun heading(parent: LinearLayout, code: String, title: String) {
+            parent.addView(text("$code  // $title", 11f, phosphor, true))
+            gap(parent, 7)
         }
         fun action(label: String, primary: Boolean = false, onClick: () -> Unit): Button =
             Button(this).apply {
                 text = label
                 isAllCaps = false
-                textSize = 13.5f
-                setTextColor(if (primary) 0xFF07131D.toInt() else white)
+                textSize = 12f
+                typeface = android.graphics.Typeface.create("monospace", android.graphics.Typeface.BOLD)
+                setTextColor(if (primary) 0xFF07130D.toInt() else phosphor)
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(if (primary) cyan else panelRaised)
-                    cornerRadius = dp(14).toFloat()
-                    if (!primary) setStroke(dp(1), line)
+                    setColor(if (primary) phosphor else panelRaised)
+                    cornerRadius = dp(5).toFloat()
+                    setStroke(dp(1), if (primary) phosphor else line)
                 }
-                minHeight = dp(50)
+                minHeight = dp(48)
                 stateListAnimator = null
-                setPadding(dp(14), 0, dp(14), 0)
+                setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener { onClick() }
             }
         fun addAction(parent: LinearLayout, button: Button, bottom: Int = 8) {
             parent.addView(button, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { bottomMargin = dp(bottom) })
-        }
-        fun smallLabel(parent: LinearLayout, value: String) {
-            parent.addView(text(value, 10f, muted))
         }
 
         val scroll = ScrollView(this).apply {
@@ -198,40 +177,68 @@ class MainActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(28))
+            setPadding(dp(14), dp(18), dp(14), dp(28))
         }
         scroll.addView(root, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
-        val masthead = LinearLayout(this).apply {
+        root.addView(text("MAINO INDUSTRIES  //  PERSONAL NETWORK SYSTEM", 9f, phosphor, true))
+        root.addView(text("WIFI PILOT  [FIELD TERMINAL]", 21f, white, true).apply {
+            setPadding(0, dp(5), 0, dp(3))
+        })
+        root.addView(text("BUILD: ANDROID 14 COMPATIBLE  •  MODE: LOCAL CONTROL", 9f, muted))
+        gap(root, 12)
+
+        val terminalFrame = card().apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF030904.toInt())
+                cornerRadius = dp(6).toFloat()
+                setStroke(dp(2), 0xFF527A45.toInt())
+            }
+        }
+        val terminalHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        brand.addView(text("MAINO  /  SYSTEMS", 10f, cyan, true))
-        brand.addView(text("WiFi Pilot", 29f, white, true).apply { setPadding(0, dp(5), 0, 0) })
-        masthead.addView(brand)
-        masthead.addView(text("NETWORK\\nINTELLIGENCE", 9f, muted, true).apply { gravity = Gravity.END })
-        root.addView(masthead)
-        addGap(root, 18)
+        terminalHeader.addView(text("●", 11f, phosphor, true))
+        terminalHeader.addView(text("  MAINFRAME / LIVE SYSTEM DIAGNOSTICS", 10f, phosphor, true))
+        terminalHeader.addView(text("  [ONLINE]", 9f, amber, true).apply { gravity = Gravity.END })
+        terminalFrame.addView(terminalHeader)
+        gap(terminalFrame, 8)
+        terminalFrame.addView(text("────────────────────────────────────", 10f, 0xFF527A45.toInt()))
+        terminalOutput = text(
+            "BOOT SEQUENCE INITIALISED\n> Loading network modules...\n> Awaiting live system telemetry_",
+            10.5f, phosphor
+        ).apply {
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(8), 0, dp(8))
+            setTextIsSelectable(true)
+        }
+        terminalFrame.addView(terminalOutput)
+        terminalFrame.addView(text("────────────────────────────────────", 10f, 0xFF527A45.toInt()))
+        terminalFrame.addView(text("LIVE OUTPUT  •  READ-ONLY STATUS  •  USER-AUTHORISED ACTIONS", 8f, muted).apply {
+            setPadding(0, dp(7), 0, 0)
+        })
+        root.addView(terminalFrame)
+        gap(root, 17)
 
-        val hero = panel().apply {
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF172B40.toInt(), 0xFF101A29.toInt())
-            ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFF31536B.toInt())
-            }
-        }
-        hero.addView(text("LIVE NETWORK CONTROL", 10f, cyan, true))
-        status = text("●  SYSTEM STANDBY\\nMonitoring is currently offline.", 16f, white, true).apply {
-            setPadding(0, dp(12), 0, dp(14))
-        }
-        hero.addView(status)
-        smallLabel(hero, "AUTOMATION ENGINE")
-        val startButton = action("START NETWORK MONITOR", true) {
+        // Backing status views remain available to existing permission/state logic.
+        status = text("SYSTEM STANDBY", 1f, bg)
+        compatibility = text("", 1f, bg)
+        systemAccess = text("", 1f, bg)
+        wifiStabilizerStatus = text("", 1f, bg)
+        monitorIndicator = text("", 1f, bg)
+        accessibilityIndicator = text("", 1f, bg)
+        replayIndicator = text("", 1f, bg)
+        batteryIndicator = text("", 1f, bg)
+        shizukuIndicator = text("", 1f, bg)
+        linkIntelligenceIndicator = text("", 1f, bg)
+        portalWorkflowStatus = text("", 1f, bg)
+
+        heading(root, "01", "NETWORK OPERATIONS")
+        val networkCard = card()
+        monitorToggleButton = action("START / STOP NETWORK MONITOR", true) {
             if (isMonitorRunning()) stopMonitor()
             else if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -242,166 +249,89 @@ class MainActivity : Activity() {
                 startMonitor()
             }
         }
-        monitorToggleButton = startButton
-        addGap(hero, 10)
-        hero.addView(startButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        root.addView(hero)
-        addGap(root, 14)
+        addAction(networkCard, monitorToggleButton!!, 6)
+        wifiStabilizerToggle = action("ENABLE / DISABLE WI-FI STABILISER") { toggleWifiStabilizer() }
+        addAction(networkCard, wifiStabilizerToggle, 0)
+        root.addView(networkCard)
+        gap(root, 14)
 
-        section(root, "01", "Wi-Fi stabiliser", "Wi-Fi-only health checks • conservative recovery")
-        val stabilizer = panel()
-        stabilizer.addView(text("WI-FI LINK GUARD", 11f, cyan, true))
-        wifiStabilizerStatus = text("STANDBY • stabiliser disabled", 13f, white, true).apply {
-            setPadding(0, dp(8), 0, dp(10))
-        }
-        stabilizer.addView(wifiStabilizerStatus)
-        stabilizer.addView(text("Maino sends a small network-bound reachability check while Wi-Fi is connected. It will not switch off your Wi-Fi radio or silently use mobile data to fake a successful check.", 12f, muted).apply {
-            setPadding(0, 0, 0, dp(12))
-        })
-        wifiStabilizerToggle = action("ENABLE WI-FI STABILISER", true) { toggleWifiStabilizer() }
-        stabilizer.addView(wifiStabilizerToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        root.addView(stabilizer)
-        addGap(root, 18)
-
-        // One glance telemetry. Details are grouped by execution stage, not scattered.
-        val telemetry = panel()
-        telemetry.addView(text("SYSTEM TELEMETRY", 10f, cyan, true))
-        addGap(telemetry, 10)
-        status.apply { textSize = 15f }
-        monitorIndicator = text("○  Network monitor  •  waiting", 12f, muted)
-        accessibilityIndicator = text("○  Portal accessibility  •  not enabled", 12f, muted)
-        replayIndicator = text("○  Portal replay  •  not configured", 12f, muted)
-        batteryIndicator = text("○  Background execution  •  check required", 12f, muted)
-        shizukuIndicator = text("○  System bridge  •  not connected", 12f, muted)
-        linkIntelligenceIndicator = text("LINK INTELLIGENCE  •  collecting", 11f, muted)
-        listOf(monitorIndicator, accessibilityIndicator, replayIndicator, batteryIndicator, shizukuIndicator).forEach {
-            it.setPadding(0, dp(5), 0, dp(5))
-            telemetry.addView(it)
-        }
-        addGap(telemetry, 5)
-        linkIntelligenceIndicator.setPadding(0, dp(8), 0, 0)
-        telemetry.addView(linkIntelligenceIndicator)
-        root.addView(telemetry)
-        addGap(root, 18)
-
-        section(root, "02", "Captive portal automation", "Capture a workflow once • replay on the same Wi-Fi")
-        val portalCard = panel()
-        portalCard.addView(text("PORTAL WORKSPACE", 11f, cyan, true))
-        portalWorkflowStatus = text("○  CHECKING RECORDER STATUS", 11f, green, true).apply {
-            setPadding(0, dp(9), 0, dp(5))
-        }
-        portalCard.addView(portalWorkflowStatus)
-        portalCard.addView(text("Record portal interactions, review saved steps and enable replay for the matching Wi-Fi network. Password fields and typed values are excluded.", 12f, muted).apply {
-            setPadding(0, dp(5), 0, dp(13))
-        })
-        addAction(portalCard, action("OPEN PORTAL WORKSPACE", true) { showPortalRecorderMenu() })
+        heading(root, "02", "CAPTIVE PORTAL SYSTEM")
+        val portalCard = card()
+        addAction(portalCard, action("OPEN PORTAL RECORDER / WORKSPACE", true) { showPortalRecorderMenu() }, 6)
         portalReplayToggleButton = action(
             if (portalWorkflowStore.autoReplayEnabled) "DISABLE AUTOMATIC REPLAY" else "ENABLE AUTOMATIC REPLAY"
         ) { togglePortalAutoReplay() }
-        addAction(portalCard, portalReplayToggleButton!!, 0)
-        portalCard.addView(text(
-            "AUTOMATIC PORTAL INTERVENTION",
-            10f, cyan, true
-        ).apply { setPadding(0, dp(14), 0, dp(5)) })
-        portalCard.addView(text(
-            "Detects expired Wi-Fi sign-in sessions even with no recording. Maino attempts to open the sign-in page and always provides a prominent notification fallback when Android blocks background launches.",
-            12f, muted
-        ).apply { setPadding(0, dp(3), 0, dp(10)) })
+        addAction(portalCard, portalReplayToggleButton!!, 6)
         portalInterventionToggleButton = action(
             if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
                     .getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true))
-                "DISABLE AUTOMATIC PORTAL INTERVENTION" else "ENABLE AUTOMATIC PORTAL INTERVENTION"
+                "DISABLE AUTOMATIC PORTAL OPEN" else "ENABLE AUTOMATIC PORTAL OPEN"
         ) { togglePortalIntervention() }
         addAction(portalCard, portalInterventionToggleButton!!, 0)
         root.addView(portalCard)
-        addGap(root, 18)
+        gap(root, 14)
 
-        section(root, "03", "System authorisation", "Shizuku bridge for supported privileged operations")
-        val access = panel()
-        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
-        access.addView(systemAccess)
-        addGap(access, 12)
-        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
-        root.addView(access)
-        addGap(root, 18)
+        heading(root, "03", "PRIVILEGED SYSTEM BRIDGE")
+        val accessCard = card()
+        addAction(accessCard, action("AUTHORISE / CONNECT SHIZUKU", true) { showShizukuSetup() }, 0)
+        root.addView(accessCard)
+        gap(root, 14)
 
-        section(root, "04", "Shizuku command centre", "Rish-compatible privileged bridge • fixed safe command allowlist")
-        val commandCentre = panel()
-        commandCentre.addView(text("PRIVILEGED TERMINAL", 11f, cyan, true))
-        commandCentre.addView(text(
-            "Uses Maino's existing Shizuku UserService. Approved Wi-Fi/network diagnostics and recovery only; arbitrary shell scripts are blocked.",
-            12f, muted
-        ).apply { setPadding(0, dp(7), 0, dp(10)) })
+        heading(root, "04", "COMMAND CONSOLE")
+        val commandCard = card()
         terminalCommandInput = EditText(this).apply {
-            hint = "help | wifi status | wifi diagnostics | wifi recover | wifi scan | network status"
+            hint = "help | wifi status | wifi diagnostics | wifi recover | wifi scan"
             setSingleLine(true)
-            textSize = 12f
-            setTextColor(white)
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(phosphor)
             setHintTextColor(muted)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(11), dp(10), dp(11), dp(10))
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFF08121E.toInt())
-                cornerRadius = dp(10).toFloat()
+                setColor(0xFF030904.toInt())
+                cornerRadius = dp(4).toFloat()
                 setStroke(dp(1), line)
             }
         }
-        commandCentre.addView(terminalCommandInput, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(50)
+        commandCard.addView(terminalCommandInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
         ))
-        addGap(commandCentre, 8)
-        addAction(commandCentre, action("RUN APPROVED COMMAND") {
+        gap(commandCard, 8)
+        addAction(commandCard, action("EXECUTE APPROVED COMMAND") {
             executeTerminalCommand(terminalCommandInput.text.toString())
-        })
-        addAction(commandCentre, action("INJECT ALL WI-FI WORKAROUNDS", true) {
+        }, 6)
+        addAction(commandCard, action("INJECT ALL WI-FI WORKAROUNDS", true) {
             AlertDialog.Builder(this)
-                .setTitle("Apply Wi-Fi recovery sequence?")
+                .setTitle("Execute Wi-Fi recovery sequence?")
                 .setMessage("Maino will verify Shizuku access, cycle the Wi-Fi radio, request a fresh scan and read back Wi-Fi service state. Your current Wi-Fi connection will briefly disconnect. Saved credentials are not changed. Continue?")
-                .setPositiveButton("Inject workarounds") { _, _ -> executeWorkaroundInjection() }
-                .setNegativeButton("Cancel", null)
+                .setPositiveButton("EXECUTE") { _, _ -> executeWorkaroundInjection() }
+                .setNegativeButton("CANCEL", null)
                 .show()
-        })
-        terminalOutput = text("○ TERMINAL READY\nConnect Shizuku and grant Maino permission to begin.", 11f, muted).apply {
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFF050A10.toInt())
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), line)
-            }
-        }
-        commandCentre.addView(terminalOutput, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(190)
-        ))
-        root.addView(commandCentre)
-        addGap(root, 18)
+        }, 0)
+        root.addView(commandCard)
+        gap(root, 14)
 
-        section(root, "05", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
-        val connectivity = panel()
-        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
-        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
-            setPadding(0, dp(7), 0, dp(12))
-        })
-        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
-        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
-        root.addView(connectivity)
-        addGap(root, 18)
+        heading(root, "05", "CONNECTIVITY FALLBACK")
+        val fallbackCard = card()
+        smartMobileDataToggle = action("ENABLE / DISABLE SMART MOBILE DATA", true) { toggleSmartMobileData() }
+        addAction(fallbackCard, smartMobileDataToggle, 0)
+        root.addView(fallbackCard)
+        gap(root, 14)
 
-        section(root, "06", "Diagnostics & device readiness", "Only required maintenance controls")
-        val diagnostics = panel()
-        compatibility = text("DEVICE READINESS\\nChecking background restrictions…", 12f, muted)
-        diagnostics.addView(compatibility)
-        addGap(diagnostics, 10)
-        addAction(diagnostics, action("OPTIMISE BACKGROUND EXECUTION") {
+        heading(root, "06", "DEVICE ACCESS & TESTING")
+        val deviceCard = card()
+        addAction(deviceCard, action("OPTIMISE BACKGROUND EXECUTION") {
             if (Android14Workarounds.batteryOptimizationIgnored(this@MainActivity)) {
                 Toast.makeText(this@MainActivity, "Background exemption is already active.", Toast.LENGTH_LONG).show()
             } else Android14Workarounds.requestBatteryExemption(this@MainActivity)
-        })
-        // Portal simulation now lives beside the recorder it validates.
-        root.addView(diagnostics)
-        addGap(root, 18)
-
-        root.addView(text("LOCAL CONTROL  •  NO CLOUD ACCOUNT REQUIRED", 9f, muted, true).apply {
+        }, 6)
+        addAction(deviceCard, action("RUN CAPTIVE PORTAL SIMULATOR") {
+            startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java))
+        }, 0)
+        root.addView(deviceCard)
+        gap(root, 16)
+        root.addView(text("END OF CONTROL INDEX  //  LOCAL DEVICE AUTHORITY", 8f, muted, true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
         })
 
         setContentView(scroll)
