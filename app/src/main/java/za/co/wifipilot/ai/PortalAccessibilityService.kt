@@ -672,22 +672,25 @@ class PortalAccessibilityService : AccessibilityService() {
         val source = event.source ?: findClickSourceFromEventText(activeRoot, event) ?: return
         var target: AccessibilityNodeInfo = source
         try {
+            // A click event may originate from a child TextView; walk upward to the actionable
+            // control so replay can prefer a stable view ID/label instead of blind coordinates.
             for (depth in 0 until 6) {
-                if (target.isCheckable) break
+                if (target.isClickable || target.isCheckable || target.isLongClickable) break
                 val parent = target.parent ?: break
                 if (target !== source) target.recycle()
                 target = parent
             }
-            if (!target.isCheckable) return
             val label = target.text?.toString()?.trim().orEmpty()
                 .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
             val lastIndex = recordedSteps.lastIndex
-            recordedSteps[lastIndex] = recordedSteps[lastIndex].copy(
+            val previous = recordedSteps[lastIndex]
+            val checkable = target.isCheckable
+            recordedSteps[lastIndex] = previous.copy(
                 viewId = target.viewIdResourceName.orEmpty(),
-                text = label.ifBlank { "Toggle" },
+                text = label.ifBlank { previous.text },
                 className = target.className?.toString().orEmpty(),
-                actionType = "TOGGLE",
-                isChecked = target.isChecked
+                actionType = if (checkable) "TOGGLE" else previous.actionType,
+                isChecked = target.isChecked.takeIf { checkable }
             )
             store.saveDraftSteps(recordedSteps)
             updateRecorderOverlay()
@@ -830,35 +833,32 @@ class PortalAccessibilityService : AccessibilityService() {
             matches.forEach { match ->
                 var candidate = AccessibilityNodeInfo.obtain(match)
                 for (depth in 0 until 5) {
-                    if (candidate.isClickable && candidate.isEnabled) break
+                    if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) break
                     val parent = candidate.parent ?: break
                     candidate.recycle()
                     candidate = parent
                 }
-                if (candidate.isClickable && candidate.isEnabled) targets.add(candidate)
+                if ((candidate.isClickable || candidate.isCheckable) && candidate.isEnabled) targets.add(candidate)
                 else candidate.recycle()
             }
             matches.forEach { try { it.recycle() } catch (_: Throwable) { } }
             return targets
         }
 
-        // WebView controls can expose misleading or duplicated accessibility
-        // selectors. Their recorded screen position is therefore the primary
-        // replay target; selectors remain the fallback for native controls.
-        if (step.actionType in setOf("TAP", "LONG_PRESS", "SWIPE") && step.path.isNotEmpty()) {
-            if (dispatchRecordedGesture(step)) return true
+        // Continuous actions must replay as strokes. Native taps/toggles prefer selectors;
+        // coordinate paths are the fallback for WebViews or controls without stable IDs.
+        if (step.actionType in setOf("LONG_PRESS", "SWIPE", "MULTI_TOUCH") && step.path.isNotEmpty()) {
+            return dispatchRecordedGesture(step)
         }
-        if (step.xNorm in 0f..1f && step.yNorm in 0f..1f &&
-            (step.coordinateSource == "touch" ||
-                step.className.contains("WebView", true) ||
-                step.text.equals("WebView control", true) ||
-                step.viewId.isBlank())) {
-            if (dispatchRecordedTap(step)) return true
+        val coordinateFirst = step.coordinateSource == "touch" ||
+            step.className.contains("WebView", true) ||
+            step.text.equals("WebView control", true) ||
+            step.viewId.isBlank()
+        if (coordinateFirst && step.path.isNotEmpty() && step.actionType != "TOGGLE") {
+            if (dispatchRecordedGesture(step)) return true
         }
 
         var targets = findTargets()
-        // A view-ID can resolve to a non-actionable label. If so, try the
-        // recorded label and climb to its clickable parent before giving up.
         if (targets.isEmpty() && step.viewId.isNotBlank() && step.text.isNotBlank()) {
             targets = findTargetsForText(root, step.text)
         }
@@ -876,7 +876,9 @@ class PortalAccessibilityService : AccessibilityService() {
         targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
         if (success) return true
 
-        // Last-resort coordinate replay for controls without usable selectors.
+        // Multiple matches are ambiguous: stop rather than risk clicking the wrong portal control.
+        if (uniqueTargets.size > 1) return false
+        if (step.path.isNotEmpty()) return dispatchRecordedGesture(step)
         return dispatchRecordedTap(step)
     }
 
