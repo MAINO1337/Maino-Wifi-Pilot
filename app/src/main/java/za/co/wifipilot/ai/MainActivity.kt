@@ -966,6 +966,14 @@ class MainActivity : Activity() {
             }
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
             pendingWifiStabilizerPermission = false
+            val portalFeatureWasWaiting = pendingPortalInterventionPermission
+            pendingPortalInterventionPermission = false
+            if (portalFeatureWasWaiting) {
+                getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, false)
+                    .apply()
+                Toast.makeText(this, "Automatic portal intervention was switched off because notifications are required for its fallback alert.", Toast.LENGTH_LONG).show()
+            }
             val smartFeatureWasWaiting = pendingSmartMobileDataPermission ||
                 getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
                     .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
