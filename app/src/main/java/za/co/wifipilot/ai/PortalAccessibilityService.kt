@@ -42,6 +42,7 @@ class PortalAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var store: PortalWorkflowStore
     private val recordedSteps = mutableListOf<PortalClickStep>()
+    private var gestureCaptureOverlay: PortalGestureCaptureOverlay? = null
     private var recordingPackage: String? = null
     private var lastRecordedClickAt = 0L
     private data class PhysicalTap(
@@ -150,7 +151,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 eventPackage == "com.android.systemui" ||
                 (eventPackage == packageName && !simulatorWindow)
 
-            if (store.recordingArmed && store.recordingActive && sameWifi && recordingPackage == null &&
+            if (gestureCaptureOverlay == null && store.recordingArmed && store.recordingActive && sameWifi && recordingPackage == null &&
                 !systemUiPackage && (likelyPortal || captivePortalNetwork) &&
                 eventPackage.isNotBlank()) {
                 recordingPackage = eventPackage
@@ -163,7 +164,7 @@ class PortalAccessibilityService : AccessibilityService() {
             // Android may not retain NET_CAPABILITY_CAPTIVE_PORTAL after the portal
             // activity is opened. Because recording is explicitly user-armed, bind
             // to the first safe click in the foreground app as a fallback.
-            if (store.recordingArmed && store.recordingActive && !store.recordingPaused &&
+            if (gestureCaptureOverlay == null && store.recordingArmed && store.recordingActive && !store.recordingPaused &&
                 sameWifi && recordingPackage == null && !systemUiPackage &&
                 eventPackage.isNotBlank() &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
@@ -174,7 +175,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal interaction detected. Capturing clicks from $eventPackage.")
             }
 
-            if (store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
+            if (gestureCaptureOverlay == null && store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 eventPackage == recordingPackage) {
                 recordClick(event, root)
@@ -247,6 +248,7 @@ class PortalAccessibilityService : AccessibilityService() {
     }
 
     private fun capturePhysicalTap(event: MotionEvent) {
+        if (gestureCaptureOverlay != null) return
         if (!::store.isInitialized || !store.recordingActive || store.recordingPaused) return
         val width = resources.displayMetrics.widthPixels
         val height = resources.displayMetrics.heightPixels
@@ -371,7 +373,8 @@ class PortalAccessibilityService : AccessibilityService() {
             delay, tap.viewId, tap.label, tap.className,
             tap.xPx.toFloat() / tap.widthPx.coerceAtLeast(1),
             tap.yPx.toFloat() / tap.heightPx.coerceAtLeast(1),
-            tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch"
+            tap.xPx, tap.yPx, tap.widthPx, tap.heightPx, tap.rotation, "touch",
+            actionType = "TAP"
         )
         store.saveDraftSteps(recordedSteps)
         lastRecordedClickAt = tap.eventTimeMs
@@ -461,12 +464,15 @@ class PortalAccessibilityService : AccessibilityService() {
             val rotation = physicalTap?.rotation
                 ?: try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 }
             if (usePhysicalTap) diagnosticPairedTaps++
+            val checkable = target.isCheckable
             recordedSteps += PortalClickStep(
                 delay, viewId, safeLabel, className,
                 xPx.toFloat() / widthPx.coerceAtLeast(1),
                 yPx.toFloat() / heightPx.coerceAtLeast(1),
                 xPx, yPx, widthPx, heightPx, rotation,
-                if (usePhysicalTap) "touch" else "bounds"
+                if (usePhysicalTap) "touch" else "bounds",
+                actionType = if (checkable) "TOGGLE" else "CLICK",
+                isChecked = target.isChecked.takeIf { checkable }
             )
             store.saveDraftSteps(recordedSteps)
             lastRecordedClickAt = now
@@ -546,7 +552,7 @@ class PortalAccessibilityService : AccessibilityService() {
         recordedSteps.clear()
         store.saveDraftSteps(emptyList())
         diagnosticEvents = 0; diagnosticClicks = 0; diagnosticSources = 0
-        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"; diagnosticLastTapDecision = "waiting for tap"
+        diagnosticPhysicalTaps = 0; diagnosticPairedTaps = 0; diagnosticTapFallbacks = 0; diagnosticLastTap = "none"; diagnosticLastTapDecision = "waiting for touch"
         pendingPhysicalTaps.clear()
         diagnosticLastEvent = "none"; diagnosticLastPackage = "none"; diagnosticLastSourceClass = "none"
         recordingPackage = null
@@ -554,8 +560,142 @@ class PortalAccessibilityService : AccessibilityService() {
         recordingStartedAt = SystemClock.elapsedRealtime()
         store.recordingPaused = false
         store.recordingActive = true
-        updateRecorderOverlay()
-        notifyStatus("Portal recorder started. Complete the portal buttons; credentials are not captured.")
+
+        // Place the transparent capture layer below the floating controls.
+        removeRecorderOverlay()
+        val wm = windowManager
+        if (wm == null) {
+            store.recordingActive = false
+            syncRecorderOverlay()
+            notifyStatus("Recorder could not start: accessibility window manager unavailable.")
+            return
+        }
+        try {
+            gestureCaptureOverlay = PortalGestureCaptureOverlay(
+                this, wm, ::canRecordPortalTouch, ::onCapturedPortalGesture
+            ).also { it.show() }
+            syncRecorderOverlay()
+            updateRecorderOverlay()
+            notifyStatus("Gesture recorder started. Taps, long presses and swipes are captured; text and password fields are excluded.")
+        } catch (error: Throwable) {
+            gestureCaptureOverlay?.hide()
+            gestureCaptureOverlay = null
+            store.recordingActive = false
+            syncRecorderOverlay()
+            notifyStatus("Gesture recorder could not start: ${error.message ?: "overlay unavailable"}.")
+        }
+    }
+
+    private fun canRecordPortalTouch(x: Float, y: Float): Boolean {
+        if (!::store.isInitialized || !store.recordingActive || store.recordingPaused ||
+            !store.recordingArmed || !store.isCurrentWifiProfile(this)) return false
+        val root = rootInActiveWindow ?: return false
+        try {
+            val eventPackage = root.packageName?.toString().orEmpty()
+            if (eventPackage.isBlank() || eventPackage == "com.android.settings" ||
+                eventPackage == "com.android.systemui") return false
+            val pageText = collectText(root)
+            val simulatorWindow = eventPackage == packageName &&
+                pageText.contains("MAINOWIFI PORTAL SIMULATOR", ignoreCase = true)
+            if (eventPackage == packageName && !simulatorWindow) return false
+            if (recordingPackage != null && recordingPackage != eventPackage) return false
+
+            var target = findNodeAtPoint(root, x.toInt(), y.toInt()) ?: return false
+            try {
+                for (depth in 0 until 10) {
+                    val className = target.className?.toString().orEmpty()
+                    if (target.isEditable || target.isPassword ||
+                        className.contains("EditText", true) ||
+                        className.contains("Password", true) ||
+                        className.contains("InputMethod", true) ||
+                        className.contains("Keyboard", true)) return false
+                    val parent = target.parent ?: break
+                    target.recycle()
+                    target = parent
+                }
+            } finally {
+                target.recycle()
+            }
+            if (recordingPackage == null) recordingPackage = eventPackage
+            return recordingPackage == eventPackage
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun onCapturedPortalGesture(gesture: CapturedPortalGesture) {
+        if (!::store.isInitialized) return
+        if (gesture.shouldRecord && store.recordingActive && !store.recordingPaused &&
+            store.recordingArmed && store.isCurrentWifiProfile(this) &&
+            recordingPackage != null && recordedSteps.size < PortalWorkflowCodec.MAX_STEPS) {
+            val metrics = resources.displayMetrics
+            val first = gesture.points.firstOrNull()
+            if (first != null) {
+                val delay = if (lastRecordedClickAt == 0L) 0L
+                    else (gesture.downTimeMs - lastRecordedClickAt).coerceIn(0L, 30_000L)
+                val step = PortalClickStep(
+                    delayMs = delay,
+                    viewId = "",
+                    text = gesture.actionType.replace('_', ' '),
+                    className = "Gesture",
+                    xNorm = first.xNorm,
+                    yNorm = first.yNorm,
+                    xPx = (first.xNorm * metrics.widthPixels).toInt(),
+                    yPx = (first.yNorm * metrics.heightPixels).toInt(),
+                    screenWidthPx = metrics.widthPixels,
+                    screenHeightPx = metrics.heightPixels,
+                    displayRotation = try { windowManager?.defaultDisplay?.rotation ?: -1 } catch (_: Exception) { -1 },
+                    coordinateSource = "gesture",
+                    actionType = gesture.actionType,
+                    durationMs = gesture.durationMs,
+                    path = gesture.points
+                )
+                recordedSteps += step
+                store.saveDraftSteps(recordedSteps)
+                lastRecordedClickAt = gesture.upTimeMs
+                updateRecorderOverlay()
+                showInteractionRecordedFeedback(gesture.actionType.replace('_', ' ').lowercase(), recordedSteps.size)
+                diagnosticLastTapDecision = "RECORDED: ${gesture.actionType}"
+            }
+        }
+        forwardCapturedGesture(gesture)
+    }
+
+    private fun forwardCapturedGesture(gesture: CapturedPortalGesture) {
+        val layer = gestureCaptureOverlay ?: return
+        if (gesture.points.isEmpty()) {
+            layer.setPassThrough(false)
+            return
+        }
+        layer.setPassThrough(true)
+        handler.postDelayed({
+            if (gestureCaptureOverlay !== layer) return@postDelayed
+            val metrics = resources.displayMetrics
+            val path = Path()
+            val first = gesture.points.first()
+            path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+            gesture.points.drop(1).forEach { point ->
+                path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
+            }
+            if (gesture.points.size == 1) {
+                path.lineTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+            }
+            val duration = gesture.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
+            val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
+            val dispatched = dispatchGesture(
+                GestureDescription.Builder().addStroke(stroke).build(),
+                object : GestureResultCallback() {
+                    override fun onCompleted(description: GestureDescription?) {
+                        if (gestureCaptureOverlay === layer) layer.setPassThrough(false)
+                    }
+                    override fun onCancelled(description: GestureDescription?) {
+                        if (gestureCaptureOverlay === layer) layer.setPassThrough(false)
+                    }
+                },
+                handler
+            )
+            if (!dispatched && gestureCaptureOverlay === layer) layer.setPassThrough(false)
+        }, 90L)
     }
     private fun updateRecorderOverlay() {
         if (recorderOverlay == null || !::store.isInitialized) return
@@ -575,7 +715,7 @@ class PortalAccessibilityService : AccessibilityService() {
         pauseButton?.text = if (store.recordingPaused) "Resume" else "Pause"
         pauseButton?.isEnabled = store.recordingActive
     }
-    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); store.saveSteps(steps); store.recordingArmed=false; store.recordingActive=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal recording saved: ${steps.size} button interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no button interactions were captured. Keep the portal page visible and try again.") }
+    private fun stopRecordingAndSave() { if(!::store.isInitialized) return; val steps=if(recordedSteps.isNotEmpty()) recordedSteps.toList() else store.loadSteps(); gestureCaptureOverlay?.hide(); gestureCaptureOverlay=null; store.saveSteps(steps); store.recordingArmed=false; store.recordingActive=false; store.recordingPaused=false; recordingPackage=null; recordedSteps.clear(); lastRecordedClickAt=0L; removeRecorderOverlay(); notifyStatus(if(steps.isNotEmpty()) "Portal workflow saved: ${steps.size} interactions. Review and enable automatic replay in Maino WiFi Pilot." else "Recording stopped, but no safe portal interactions were captured. Keep the portal page visible and try again.") }
     private fun removeRecorderOverlay() { handler.removeCallbacks(overlayTicker); val view=recorderOverlay ?: return; try { windowManager?.removeView(view) } catch(_:Exception) {}; recorderOverlay=null; recorderBody=null; recorderStatus=null; recorderCount=null; recorderDiagnostics=null; interactionFeedback=null; startButton=null; pauseButton=null; overlayParams=null }
     private fun eventTypeName(type: Int): String = when (type) {
         AccessibilityEvent.TYPE_VIEW_CLICKED -> "CLICK"
@@ -653,6 +793,9 @@ class PortalAccessibilityService : AccessibilityService() {
         // WebView controls can expose misleading or duplicated accessibility
         // selectors. Their recorded screen position is therefore the primary
         // replay target; selectors remain the fallback for native controls.
+        if (step.actionType in setOf("TAP", "LONG_PRESS", "SWIPE") && step.path.isNotEmpty()) {
+            if (dispatchRecordedGesture(step)) return true
+        }
         if (step.xNorm in 0f..1f && step.yNorm in 0f..1f &&
             (step.coordinateSource == "touch" ||
                 step.className.contains("WebView", true) ||
@@ -673,13 +816,38 @@ class PortalAccessibilityService : AccessibilityService() {
             "${node.viewIdResourceName.orEmpty()}|${bounds.flattenToString()}"
         }
         val success = if (uniqueTargets.size == 1) {
-            uniqueTargets.single().performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val target = uniqueTargets.single()
+            if (step.actionType == "TOGGLE" && step.isChecked != null &&
+                target.isCheckable && target.isChecked == step.isChecked) true
+            else target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } else false
         targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
         if (success) return true
 
         // Last-resort coordinate replay for controls without usable selectors.
         return dispatchRecordedTap(step)
+    }
+
+    private fun dispatchRecordedGesture(step: PortalClickStep): Boolean {
+        if (step.path.isEmpty()) return dispatchRecordedTap(step)
+        val metrics = resources.displayMetrics
+        val path = Path()
+        val first = step.path.first()
+        path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+        step.path.drop(1).forEach { point ->
+            path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
+        }
+        if (step.path.size == 1) {
+            path.lineTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+        }
+        val duration = step.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
+        return dispatchGesture(
+            GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                .build(),
+            null,
+            null
+        )
     }
 
     private fun dispatchRecordedTap(step: PortalClickStep): Boolean {
