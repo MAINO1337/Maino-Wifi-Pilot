@@ -35,3 +35,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## Additional open-source references and dependencies
+
+- **SpeedClicker** — MIT License, copyright SpeedClicker contributors. Maino's gesture playback sequencing, bounded retry/backoff and multi-pointer stroke handling are independently integrated using its published approach. Source: https://github.com/chadqian2012-sudo/SpeedClicker. License text: `third_party/licenses/MIT-SpeedClicker.txt`.
+- **WiFiAfterConnect** — Apache License 2.0, copyright Sasha Vasko. Its generic portal form-inspection and provider-handler architecture informed Maino's Kotlin-native form analyzer. Source: https://github.com/sashavasko/WiFiAfterConnect. License text: `third_party/licenses/Apache-2.0-WiFiAfterConnect.txt`.
+- **jsoup** — MIT License, copyright Jonathan Hedley. Used as the HTML parser dependency. Source: https://github.com/jhy/jsoup. License text: `third_party/licenses/MIT-jsoup.txt`.
+
+## Reviewed but not copied
+
+- **AutoClicky** is GPL-3.0. Its complete gesture engine was not copied into this project; doing so would introduce GPL distribution obligations that need an explicit project licensing decision. Source: https://github.com/notoriouzz/AutoClicky.
+- **CaptivePortalAutoLogin** has no license file or SPDX license declaration in the repository metadata checked for this integration. Its source code was therefore not copied. Source: https://github.com/binarynoise/CaptivePortalAutoLogin.
+
+The portal form analyzer identifies form metadata only. It deliberately does not read field values, store credentials, execute page scripts, or submit a form.
