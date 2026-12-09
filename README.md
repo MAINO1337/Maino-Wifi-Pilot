@@ -50,10 +50,12 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Validated Wi-Fi immediately cancels the fallback timer.
 - Persistent monitoring notification and Android Internet controls shortcut.
 - Shizuku-based mobile-data command attempt.
-- Accessibility-based captive-portal detection and user-approved click-sequence recording/replay.
-- Floating recorder overlay with drag handle, elapsed timer, captured-step counter, pause/resume, minimise/expand and Stop & Save controls. The overlay is provided by the enabled Accessibility Service and remains available while the user navigates Android screens.
+- Accessibility-based captive-portal detection and user-approved gesture recording/replay.
+- Floating recorder overlay with drag handle, elapsed timer, captured-action counter, pause/resume, minimise/expand and Stop & Save controls. The overlay is provided by the enabled Accessibility Service and remains available while the user navigates Android screens.
+- A transparent pass-through capture layer records one-finger taps, long presses and sampled swipe paths, then forwards each gesture to the portal with Android's Accessibility gesture API. The floating controls stay above the capture layer.
+- Checkable controls are enriched with their exposed checked state and selector where Android provides it, allowing replay to avoid toggling a checkbox that is already in the desired state.
 - A portal workflow is bound to the current Wi-Fi SSID; it will not replay against a different SSID.
-- Recording stores button text, accessibility view IDs, control class and time between clicks. The app's Captive Portal Recorder menu starts a session and opens the floating panel; the panel can be moved out of the way while the portal is completed. It does not capture typed values, passwords, cookies, or page contents.
+- Recording stores safe control selectors and labels where exposed, normalized gesture paths, action duration and time between actions. The app's Captive Portal Recorder menu starts a session and opens the floating panel; the panel can be moved out of the way while the portal is completed. It does not store typed values, passwords, cookies, or page contents. Touches on editable/password fields and separate keyboard windows are excluded.
 - Replay is opt-in and only runs when the matching captive-portal UI is visible to the enabled Accessibility Service.
 - Replay stops if a recorded control cannot be matched uniquely and safely; it waits for Android's Wi-Fi validation before declaring the login complete.
 - A successful validated Wi-Fi session resets the replay guard so a later portal expiry can trigger the workflow again.
@@ -61,7 +63,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 ## Tests
 
 - JVM unit tests cover transient loss, recovery inside the grace period, expiry, repeated unvalidated events, immediate validated-Wi-Fi recovery, and rejection of stale queued mobile-data commands after network transitions.
-- CI runs an Android 15 emulator smoke test that launches the app.
+- CI runs an Android 15 emulator smoke test that launches the app and exercises the portal recorder against native simulator controls, including a swipe gesture.
 - Emulator tests do not prove HONOR-specific background survival, real radio roaming, Shizuku permissions, or carrier data toggling. Those require the physical HONOR GFY-LX2.
 
 ## Known limitations
@@ -71,6 +73,7 @@ A stronger-network switch can only be responsibly automated when Maino has an au
 - Cannot guarantee stronger-network roaming; Android controls saved-network selection.
 - Android owns captive-portal presentation. Maino cannot guarantee launching another app's portal screen invisibly from the background; Android 10+ background-activity restrictions apply. If the system does not present the portal UI, the user must open the Android Internet panel / sign-in notification.
 - Accessibility replay is visible-UI automation, not hidden browser control. It requires the user to enable Maino's Accessibility Service and explicitly enable auto replay.
+- Gesture capture v1 supports one finger. Multi-touch pinch/zoom gestures are not recorded. Coordinates are normalized to the display and may need re-recording if the portal layout or orientation changes substantially.
 - The recorded workflow is stored locally in app-private preferences. It contains selectors and timing only; no credentials are stored or replayed. Networks requiring username/password entry are not supported by this click-only recorder.
 - Portal matching is heuristic and depends on accessible text and stable button selectors. Some captive portals may not expose controls to Accessibility or may change their layout.
 - A successful replay is not assumed to mean success: Android's validated-Wi-Fi capability is the completion signal. Physical testing against the work portal and the HONOR GFY-LX2 is still required.
