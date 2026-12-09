@@ -55,10 +55,8 @@ class PortalInterventionActivity : Activity() {
             return
         }
 
-        previousBoundNetwork = if (savedInstanceState != null) {
-            if (Build.VERSION.SDK_INT >= 33) savedInstanceState.getParcelable(STATE_PREVIOUS_NETWORK, Network::class.java)
-            else @Suppress("DEPRECATION") savedInstanceState.getParcelable(STATE_PREVIOUS_NETWORK)
-        } else connectivity.boundNetworkForProcess()
+        previousBoundNetwork = readPreviousBoundNetwork(savedInstanceState)
+            ?: if (savedInstanceState == null) connectivity.boundNetworkForProcess() else null
 
         val bound = try { connectivity.bindProcessToNetwork(network) } catch (_: SecurityException) { false }
         buildInterface()
@@ -71,9 +69,17 @@ class PortalInterventionActivity : Activity() {
         registerNetworkCallback()
     }
 
+    @Suppress("DEPRECATION")
+    private fun readPreviousBoundNetwork(state: Bundle?): Network? {
+        if (state == null) return null
+        return if (Build.VERSION.SDK_INT >= 33) state.getParcelable(STATE_PREVIOUS_NETWORK, Network::class.java)
+        else state.getParcelable(STATE_PREVIOUS_NETWORK)
+    }
+
+    @Suppress("DEPRECATION")
     private fun readNetworkExtra(): Network? = try {
         if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_WIFI_NETWORK, Network::class.java)
-        else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_WIFI_NETWORK)
+        else intent.getParcelableExtra(EXTRA_WIFI_NETWORK)
     } catch (_: Exception) { null }
 
     private fun findCaptiveWifiNetwork(): Network? = connectivity.allNetworks.firstOrNull { candidate ->
