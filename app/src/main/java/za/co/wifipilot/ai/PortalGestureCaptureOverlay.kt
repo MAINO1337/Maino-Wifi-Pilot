@@ -140,8 +140,8 @@ internal class PortalGestureCaptureOverlay(
             MotionEvent.ACTION_MOVE -> {
                 if (!tracking) return true
                 for (index in 0 until event.pointerCount.coerceAtMost(1)) {
-                    val x = event.getRawX(index)
-                    val y = event.getRawY(index)
+                    val x = event.rawX
+                    val y = event.rawY
                     fingerX = x
                     fingerY = y
                     maxDistance = maxOf(maxDistance, hypot(x - downX, y - downY))
