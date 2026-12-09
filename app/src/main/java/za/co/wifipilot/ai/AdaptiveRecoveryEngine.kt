@@ -14,6 +14,7 @@ internal object AdaptiveRecoveryEngine {
         CHECK_WIFI_SETTINGS,
         CHECK_DHCP_CONFIGURATION,
         CHECK_DNS_CONFIGURATION,
+        CHECK_DNS_RESOLUTION,
         CHECK_ROUTER_ROUTING,
         IMPROVE_ACCESS_POINT_PROXIMITY,
         CHECK_ROUTER_OR_UPSTREAM,
@@ -74,6 +75,8 @@ internal object AdaptiveRecoveryEngine {
                     "No usable Wi-Fi IP address is present; check DHCP lease assignment and address configuration."
                 WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING -> Action.CHECK_DNS_CONFIGURATION to
                     "The Wi-Fi link has no advertised DNS servers; inspect router DHCP/DNS configuration."
+                WifiLinkFaultClassifier.Fault.DNS_RESOLUTION_FAILED -> Action.CHECK_DNS_RESOLUTION to
+                    "Repeated Wi-Fi-bound DNS lookups failed despite configured DNS servers and a default route; investigate resolver reachability or filtering."
                 WifiLinkFaultClassifier.Fault.DEFAULT_ROUTE_MISSING -> Action.CHECK_ROUTER_ROUTING to
                     "The Wi-Fi link has no default route; inspect gateway and router route advertisement."
                 WifiLinkFaultClassifier.Fault.INTERNET_CAPABILITY_MISSING -> Action.CHECK_WIFI_SETTINGS to
@@ -86,7 +89,8 @@ internal object AdaptiveRecoveryEngine {
             val (action, reason) = faultPlan
             val severity = when (action) {
                 Action.OPEN_CAPTIVE_PORTAL_SIGN_IN, Action.CHECK_DHCP_CONFIGURATION,
-                Action.CHECK_DNS_CONFIGURATION, Action.CHECK_ROUTER_ROUTING -> Severity.WARNING
+                Action.CHECK_DNS_CONFIGURATION, Action.CHECK_DNS_RESOLUTION,
+                Action.CHECK_ROUTER_ROUTING -> Severity.WARNING
                 else -> Severity.NOTICE
             }
             return Assessment(action, severity, reason, streak, 0L)

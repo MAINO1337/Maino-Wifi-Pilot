@@ -53,6 +53,8 @@ class NetworkWatchService : Service() {
     // One bounded, network-bound HTTP probe per Wi-Fi Network. It never falls back to cellular.
     private val portalProbeExecutor = Executors.newFixedThreadPool(2)
     private val portalProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
+    private val dnsProbeExecutor = Executors.newSingleThreadExecutor()
+    private val dnsProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
     private val keepAliveExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var keepAliveInFlight = false
     private val wifiRadioRecoveryInFlight = AtomicBoolean(false)
@@ -187,6 +189,7 @@ class NetworkWatchService : Service() {
 
         override fun onLost(network: Network) {
             wifiNetworks.remove(network)
+            dnsProbeInFlight.remove(network)
             recomputeWifiState()
         }
 
@@ -223,19 +226,82 @@ class NetworkWatchService : Service() {
             val address = link.address
             !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress
         }
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val dnsSampleElapsed = prefs.getLong("wifi_dns_probe_updated_elapsed", -1L)
+        val dnsSampleFresh = dnsSampleElapsed >= 0L && now >= dnsSampleElapsed &&
+            now - dnsSampleElapsed <= DNS_PROBE_FRESHNESS_MS
+        val dnsSucceeded = if (dnsSampleFresh) when (prefs.getString("wifi_dns_probe_result", null)) {
+            "RESOLVED" -> true
+            "FAILED_CONFIRMED" -> false
+            else -> null
+        } else null
+        val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val isPortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val hasDns = properties.dnsServers.isNotEmpty()
+        val hasDefaultRoute = properties.routes.any { it.isDefaultRoute }
         val fault = WifiLinkFaultClassifier.classify(
             hasWifiTransport = true,
             hasInternetCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-            isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-            isCaptivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+            isValidated = isValidated,
+            isCaptivePortal = isPortal,
             hasUsableIpAddress = hasUsableAddress,
-            hasDnsServers = properties.dnsServers.isNotEmpty(),
-            hasDefaultRoute = properties.routes.any { it.isDefaultRoute }
+            hasDnsServers = hasDns,
+            hasDefaultRoute = hasDefaultRoute,
+            dnsResolutionSucceeded = dnsSucceeded
         )
-        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+        prefs.edit()
             .putString("wifi_link_fault", fault.name)
-            .putLong("wifi_link_fault_updated_elapsed", SystemClock.elapsedRealtime())
+            .putLong("wifi_link_fault_updated_elapsed", now)
             .apply()
+        if (!isValidated && !isPortal && hasUsableAddress && hasDns && hasDefaultRoute) {
+            probeDnsForNetwork(network)
+        }
+    }
+
+    /**
+     * DNS lookup is explicitly bound to this Wi-Fi Network. Two consecutive
+     * failures are required before reporting a resolver fault; one timeout is
+     * inconclusive. No hostname or IP address is persisted.
+     */
+    private fun probeDnsForNetwork(network: Network) {
+        if (!wifiNetworks.containsKey(network) ||
+            wifiNetworks[network] != SmartConnectivityPolicy.WifiState.NO_INTERNET) return
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val last = prefs.getLong("wifi_dns_probe_last_attempt_elapsed", -1L)
+        if (last >= 0L && now >= last && now - last < DNS_PROBE_INTERVAL_MS) return
+        if (!dnsProbeInFlight.add(network)) return
+        prefs.edit().putLong("wifi_dns_probe_last_attempt_elapsed", now).apply()
+        dnsProbeExecutor.execute {
+            val resolved = try {
+                network.getAllByName(DNS_PROBE_HOSTNAME).isNotEmpty()
+            } catch (_: Exception) { false }
+            if (wifiNetworks.containsKey(network) &&
+                wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                val current = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                val previousFailures = current.getInt("wifi_dns_probe_failure_streak", 0)
+                val failures = if (resolved) 0 else (previousFailures + 1).coerceAtMost(10)
+                current.edit()
+                    .putString("wifi_dns_probe_result", when {
+                        resolved -> "RESOLVED"
+                        failures >= DNS_FAILURES_TO_CONFIRM -> "FAILED_CONFIRMED"
+                        else -> "INCONCLUSIVE"
+                    })
+                    .putInt("wifi_dns_probe_failure_streak", failures)
+                    .putLong("wifi_dns_probe_updated_elapsed", SystemClock.elapsedRealtime())
+                    .apply()
+                publishLinkDiagnostics(network)
+            }
+            dnsProbeInFlight.remove(network)
+            if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                mainHandler.postDelayed({
+                    if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                        probeDnsForNetwork(network)
+                    }
+                }, DNS_PROBE_INTERVAL_MS)
+            }
+        }
     }
 
     /**
@@ -572,7 +638,11 @@ class NetworkWatchService : Service() {
                     wifiState)
             )
             val summary = WifiLinkHistory.analyse(updatedHistory)
+            val prediction = WifiLinkPredictor.assess(updatedHistory)
             prefs.edit()
+                .putString("wifi_link_prediction", prediction.risk.name)
+                .putString("wifi_link_prediction_reason", prediction.reason)
+                .putLong("wifi_link_prediction_updated_ms", System.currentTimeMillis())
                 .putString("wifi_link_history", WifiLinkHistory.encode(updatedHistory))
                 .putLong("wifi_link_history_last_sample_elapsed", nowElapsed)
                 .putInt("wifi_health_sample_count", summary?.sampleCount ?: 0)
@@ -1041,6 +1111,8 @@ class NetworkWatchService : Service() {
         }
         policyExecutor.shutdownNow()
         portalProbeExecutor.shutdownNow()
+        dnsProbeExecutor.shutdownNow()
+        dnsProbeInFlight.clear()
         keepAliveExecutor.shutdownNow()
         portalProbeInFlight.clear()
         if (defaultRegistered) {
@@ -1071,6 +1143,10 @@ class NetworkWatchService : Service() {
         private const val POLICY_RETRY_MS = 3_000L
         private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
         private const val LINK_DIAGNOSIS_MAX_AGE_MS = 30_000L
+        private const val DNS_PROBE_HOSTNAME = "connectivitycheck.gstatic.com"
+        private const val DNS_PROBE_INTERVAL_MS = 30_000L
+        private const val DNS_PROBE_FRESHNESS_MS = 90_000L
+        private const val DNS_FAILURES_TO_CONFIRM = 2
         private const val KEEP_ALIVE_START_DELAY_MS = 8_000L
         const val PREF_WIFI_STABILIZER_ENABLED = "wifi_stabilizer_enabled"
         const val ACTION_WIFI_STABILIZER_CHANGED = "za.co.wifipilot.ai.WIFI_STABILIZER_CHANGED"

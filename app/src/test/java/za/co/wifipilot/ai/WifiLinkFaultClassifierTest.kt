@@ -50,4 +50,22 @@ class WifiLinkFaultClassifierTest {
         assertEquals(WifiLinkFaultClassifier.Fault.INTERNET_VALIDATED,
             classify(validated = true, ip = false, dns = false, route = false))
     }
+    @Test fun repeatedDnsResolutionFailureIsClassifiedSeparately() {
+        assertEquals(WifiLinkFaultClassifier.Fault.DNS_RESOLUTION_FAILED,
+            WifiLinkFaultClassifier.classify(true, true, false, false, true, true, true,
+                dnsResolutionSucceeded = false))
+    }
+
+    @Test fun failedDnsDoesNotOverrideMissingDefaultRoute() {
+        assertEquals(WifiLinkFaultClassifier.Fault.DEFAULT_ROUTE_MISSING,
+            WifiLinkFaultClassifier.classify(true, true, false, false, true, true, false,
+                dnsResolutionSucceeded = false))
+    }
+
+    @Test fun successfulDnsDoesNotPretendInternetIsValidated() {
+        assertEquals(WifiLinkFaultClassifier.Fault.UPSTREAM_OR_DNS_UNREACHABLE,
+            WifiLinkFaultClassifier.classify(true, true, false, false, true, true, true,
+                dnsResolutionSucceeded = true))
+    }
 }
+

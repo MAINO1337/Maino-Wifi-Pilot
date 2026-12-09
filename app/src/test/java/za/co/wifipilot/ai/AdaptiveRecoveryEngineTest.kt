@@ -238,4 +238,10 @@ class AdaptiveRecoveryEngineTest {
             AdaptiveRecoveryEngine.assess(input(lastAttempt = 99_000L).copy(
                 linkFault = WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING)).action)
     }
+    @Test fun confirmedDnsResolutionFailureGetsSpecificAdvice() {
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_DNS_RESOLUTION,
+            AdaptiveRecoveryEngine.assess(input().copy(
+                linkFault = WifiLinkFaultClassifier.Fault.DNS_RESOLUTION_FAILED)).action)
+    }
 }
+

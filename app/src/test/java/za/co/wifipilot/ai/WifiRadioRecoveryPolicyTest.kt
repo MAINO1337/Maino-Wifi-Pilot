@@ -48,4 +48,9 @@ class WifiRadioRecoveryPolicyTest {
         assertFalse(WifiRadioRecoveryPolicy.shouldAttemptForFault(
             WifiLinkFaultClassifier.Fault.INTERNET_CAPABILITY_MISSING))
     }
+    @Test fun confirmedDnsResolutionFailureNeverTriggersRadioCycle() {
+        assertFalse(WifiRadioRecoveryPolicy.shouldAttemptForFault(
+            WifiLinkFaultClassifier.Fault.DNS_RESOLUTION_FAILED))
+    }
 }
+

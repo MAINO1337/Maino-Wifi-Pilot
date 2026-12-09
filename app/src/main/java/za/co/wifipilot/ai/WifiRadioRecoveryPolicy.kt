@@ -12,6 +12,7 @@ internal object WifiRadioRecoveryPolicy {
         WifiLinkFaultClassifier.Fault.CAPTIVE_PORTAL,
         WifiLinkFaultClassifier.Fault.INTERNET_VALIDATED,
         WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING,
+        WifiLinkFaultClassifier.Fault.DNS_RESOLUTION_FAILED,
         WifiLinkFaultClassifier.Fault.DEFAULT_ROUTE_MISSING,
         WifiLinkFaultClassifier.Fault.INTERNET_CAPABILITY_MISSING,
         WifiLinkFaultClassifier.Fault.UPSTREAM_OR_DNS_UNREACHABLE -> false

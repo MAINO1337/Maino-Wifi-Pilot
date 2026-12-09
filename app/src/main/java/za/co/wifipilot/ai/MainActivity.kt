@@ -725,6 +725,8 @@ class MainActivity : Activity() {
         val recoveryReason = prefs.getString("recovery_reason", "Waiting for network telemetry") ?: "Waiting for network telemetry"
         val recoveryStreak = prefs.getInt("recovery_failure_streak", 0)
         val recoveryCooldown = prefs.getLong("recovery_cooldown_remaining_ms", 0L)
+        val linkPrediction = prefs.getString("wifi_link_prediction", "INSUFFICIENT_DATA") ?: "INSUFFICIENT_DATA"
+        val linkPredictionReason = prefs.getString("wifi_link_prediction_reason", "Collecting link samples") ?: "Collecting link samples"
         linkIntelligenceIndicator.text = buildString {
             append("LIVE LINK INTELLIGENCE\n")
             append("Wi-Fi state: ").append(wifiState).append("\n")
@@ -735,6 +737,7 @@ class MainActivity : Activity() {
             append("Android default route: ").append(defaultRoute.replace('_', ' ')).append(" (route only; not an internet test)\n")
             append("Rolling link health: ").append(if (healthScore >= 0) "$healthScore/100" else "collecting samples")
                 .append(" • ").append(healthTrend.replace('_', ' ').lowercase()).append("\n")
+            append("Early warning: ").append(linkPrediction.replace("_", " ").lowercase()).append(" • ").append(linkPredictionReason).append("\n")
             append("History: ").append(healthSamples).append("/288 samples • weak signal ")
                 .append(weakPercent).append("% • not validated ").append(unvalidatedPercent).append("%\n")
             append("Last transition: ").append(transition)
