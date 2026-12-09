@@ -17,7 +17,7 @@ The network monitor is a foreground service. Enabling automatic intervention req
 
 ## Android background-launch limitation
 
-Android 10 and later restrict starting activities from the background. Maino makes a best-effort direct launch attempt when a portal transition is detected, but Android or an OEM battery/background policy may prevent it. The high-importance notification is therefore the reliable intervention path: tapping **OPEN WI-FI SIGN-IN** opens a browser request over the default network, which should be intercepted by the hotspot and redirected to its portal.
+Android 10 and later restrict starting activities from the background. Maino makes a best-effort direct launch attempt when a portal transition is detected, but Android or an OEM battery/background policy may prevent it. The high-importance notification is therefore the reliable intervention path: tapping **OPEN WI-FI SIGN-IN** opens Maino's portal-intervention screen. That screen temporarily binds Maino's process to the exact affected Wi-Fi `Network`, then loads an HTTP trigger page in a WebView so cellular fallback cannot steal the request. The original process network binding is restored when the screen closes.
 
 A generic third-party app cannot guarantee an unsolicited full-screen browser takeover on every Android version/OEM without relying on restricted full-screen intent categories or user-granted special access. Maino does not misuse call/alarm full-screen notification privileges.
 
