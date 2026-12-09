@@ -1,0 +1,37 @@
+# Third-party notices
+
+## Quick Replay gesture recording approach
+
+The pass-through gesture capture layer in `PortalGestureCaptureOverlay.kt` adapts the single-finger stroke sampling and tap / long-press / swipe classification approach from:
+
+- Project: Quick Replay
+- Repository: https://github.com/IAmHassasin/quick-replay
+- Relevant upstream files: `android/app/src/main/java/dev/quickreplay/record/StrokeRecorder.kt` and `android/app/src/main/java/dev/quickreplay/overlay/CaptureLayer.kt`
+- Copyright: Copyright (c) 2026 DevSamurai
+- License: MIT License
+
+Maino's overlay, portal-specific privacy filtering, workflow persistence, UI, and replay integration are separate adaptations. Quick Replay's original files are not bundled verbatim.
+
+### MIT License
+
+MIT License
+
+Copyright (c) 2026 DevSamurai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
