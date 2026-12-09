@@ -286,13 +286,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(9), 0, dp(5))
         }
         portalCard.addView(portalWorkflowStatus)
-        portalCard.addView(text("Capture taps, long presses and swipes. Text fields and password entry are excluded. Review the workflow before enabling automatic replay.", 12f, muted).apply {
+        portalCard.addView(text("Record portal interactions, review saved steps and enable replay for the matching Wi-Fi network. Password fields and typed values are excluded.", 12f, muted).apply {
             setPadding(0, dp(5), 0, dp(13))
         })
         addAction(portalCard, action("OPEN PORTAL WORKSPACE", true) { showPortalRecorderMenu() })
-        addAction(portalCard, action("RUN PORTAL SIMULATOR") {
-            startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java))
-        })
         portalReplayToggleButton = action(
             if (portalWorkflowStore.autoReplayEnabled) "DISABLE AUTOMATIC REPLAY" else "ENABLE AUTOMATIC REPLAY"
         ) { togglePortalAutoReplay() }
@@ -390,9 +387,12 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = 8 })
         }
-        addAction("Start a new recording") { requestPortalRecordingPermission() }
-        addAction("Toggle automatic replay") { togglePortalAutoReplay() }
-        addAction("Review saved interactions") { showPortalWorkflowReview() }
+        addAction("1  •  Start a new recording") { requestPortalRecordingPermission() }
+        addAction("2  •  Review saved interactions") { showPortalWorkflowReview() }
+        addAction("3  •  Toggle automatic replay") { togglePortalAutoReplay() }
+        addAction("TEST  •  Run portal simulator") {
+            startActivity(Intent(this@MainActivity, PortalSimulationActivity::class.java))
+        }
         addAction("Clear saved workflow") {
             portalWorkflowStore.clearProfile()
             refreshFeatureIndicators()
