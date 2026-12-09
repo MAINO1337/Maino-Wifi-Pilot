@@ -358,14 +358,10 @@ class MainActivity : Activity() {
         // persistent network observer once notification permission is available.
         val portalInterventionEnabled = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
             .getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
-        if (portalInterventionEnabled && !isMonitorRunning()) {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                pendingPortalInterventionPermission = true
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-            } else {
-                startMonitor()
-            }
+        if (portalInterventionEnabled && !isMonitorRunning() &&
+            (Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)) {
+            startMonitor()
         }
         refreshCompatibility()
         refreshShizukuStatus()
@@ -515,14 +511,21 @@ class MainActivity : Activity() {
 
     private fun togglePortalIntervention() {
         val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
-        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        val currentlyEnabled = prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (currentlyEnabled && !notificationsAllowed) {
+            pendingPortalInterventionPermission = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        val enabled = !currentlyEnabled
         prefs.edit()
             .putBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, enabled)
             .putLong("portal_intervention_last_elapsed", -1L)
             .apply()
         if (enabled) {
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!notificationsAllowed) {
                 pendingPortalInterventionPermission = true
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
                 refreshFeatureIndicators()
