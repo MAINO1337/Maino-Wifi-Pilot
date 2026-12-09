@@ -22,6 +22,34 @@ class PortalWorkflowCodecTest {
         assertEquals(step, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(listOf(step))).single())
     }
 
+    @Test fun roundTripsTapLongPressAndSwipeGesturePaths() {
+        val steps = listOf(
+            PortalClickStep(
+                delayMs = 120L, viewId = "", text = "TAP", className = "Gesture",
+                xNorm = 0.2f, yNorm = 0.3f, coordinateSource = "gesture",
+                actionType = "TAP", durationMs = 85L,
+                path = listOf(PortalGesturePoint(0.2f, 0.3f, 0L), PortalGesturePoint(0.2f, 0.3f, 85L))
+            ),
+            PortalClickStep(
+                delayMs = 400L, viewId = "", text = "LONG PRESS", className = "Gesture",
+                xNorm = 0.4f, yNorm = 0.5f, coordinateSource = "gesture",
+                actionType = "LONG_PRESS", durationMs = 650L,
+                path = listOf(PortalGesturePoint(0.4f, 0.5f, 0L), PortalGesturePoint(0.4f, 0.5f, 650L))
+            ),
+            PortalClickStep(
+                delayMs = 250L, viewId = "", text = "SWIPE", className = "Gesture",
+                xNorm = 0.8f, yNorm = 0.8f, coordinateSource = "gesture",
+                actionType = "SWIPE", durationMs = 500L,
+                path = listOf(
+                    PortalGesturePoint(0.8f, 0.8f, 0L),
+                    PortalGesturePoint(0.6f, 0.5f, 180L),
+                    PortalGesturePoint(0.2f, 0.2f, 500L)
+                )
+            )
+        )
+        assertEquals(steps, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(steps)))
+    }
+
     @Test fun readsLegacyFourAndSixFieldWorkflows() {
         val legacyFour = "0|||"
         val legacySix = "0||||0.25|0.75"
