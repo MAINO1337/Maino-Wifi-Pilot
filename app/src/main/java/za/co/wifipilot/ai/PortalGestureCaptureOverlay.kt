@@ -181,7 +181,8 @@ internal class PortalGestureCaptureOverlay(
                     maxDistance <= touchSlop -> "LONG_PRESS"
                     else -> "SWIPE"
                 }
-                val flattened = pointerPoints.values.flatten()
+                val perPointerBudget = (MAX_TOTAL_POINTS / pointerPoints.size.coerceAtLeast(1)).coerceAtLeast(2)
+                val flattened = pointerPoints.values.flatMap { downsample(it, perPointerBudget) }
                     .sortedWith(compareBy<PortalGesturePoint> { it.timeMs }.thenBy { it.pointerId })
                 val captured = CapturedPortalGesture(
                     actionType = kind,
@@ -247,6 +248,12 @@ internal class PortalGestureCaptureOverlay(
         }
     }
 
+    private fun downsample(source: List<PortalGesturePoint>, budget: Int): List<PortalGesturePoint> {
+        if (source.size <= budget) return source.toList()
+        val stride = (source.size - 1).toFloat() / (budget - 1).coerceAtLeast(1)
+        return List(budget) { index -> source[kotlin.math.round(index * stride).toInt()] }
+    }
+
     private fun resetGesture() {
         tracking = false
         shouldRecord = false
@@ -272,5 +279,6 @@ internal class PortalGestureCaptureOverlay(
 
     private companion object {
         const val MAX_POINTS_PER_POINTER = 250
+        const val MAX_TOTAL_POINTS = 500
     }
 }
