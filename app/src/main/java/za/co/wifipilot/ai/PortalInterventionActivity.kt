@@ -141,6 +141,8 @@ class PortalInterventionActivity : Activity() {
                             "CAUTION: This portal page is not using HTTPS. Avoid entering sensitive passwords unless you trust this network."
                         }
                         status.setTextColor(0xFFF0C477.toInt())
+                        // Signal that Maino's controlled portal surface has finished loading.
+                        sendBroadcast(Intent(PortalAccessibilityService.ACTION_PORTAL_UI_READY).setPackage(packageName))
                     }
                 }
             }
