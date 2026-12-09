@@ -32,8 +32,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Records click selectors and timing only, then can replay them on the same
- * Wi-Fi SSID when the user has explicitly enabled auto replay.
+ * Records safe one-finger gesture paths and accessible control metadata, then replays
+ * them on the same Wi-Fi SSID when the user has explicitly enabled auto replay.
  *
  * Android must present the captive-portal UI (or the user must open it).
  * Accessibility cannot safely operate an invisible browser in the background.
