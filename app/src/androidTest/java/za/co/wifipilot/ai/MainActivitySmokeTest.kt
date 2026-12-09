@@ -46,6 +46,9 @@ class MainActivitySmokeTest {
                     "ENABLE AUTOMATIC REPLAY",
                     "AUTOMATIC PORTAL INTERVENTION",
                     "SYSTEM AUTHORISATION",
+                    "SHIZUKU COMMAND CENTRE",
+                    "PRIVILEGED TERMINAL",
+                    "INJECT ALL WI-FI WORKAROUNDS",
                     "SMART MOBILE DATA"
                 )
                 val positions = ordered.map { labels.indexOf(it) }
