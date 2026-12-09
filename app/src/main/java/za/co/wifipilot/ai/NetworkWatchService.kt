@@ -274,6 +274,7 @@ class NetworkWatchService : Service() {
      */
     private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState) {
         val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) return
         if (prefs.getBoolean("portal_intervention_pending", false)) return
         val now = SystemClock.elapsedRealtime()
         val last = prefs.getLong("portal_intervention_last_elapsed", -1L)
@@ -588,6 +589,18 @@ class NetworkWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PORTAL_INTERVENTION_CHANGED) {
+            val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true) &&
+                wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                prefs.edit().putBoolean("portal_intervention_pending", false).apply()
+                handleCaptivePortalDetected(SmartConnectivityPolicy.WifiState.NO_INTERNET)
+            } else if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) {
+                prefs.edit().putBoolean("portal_intervention_pending", false).apply()
+                getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
+            }
+            updateNotification()
+        }
         if (intent?.action == ACTION_WIFI_STABILIZER_CHANGED) {
             if (isWifiStabilizerEnabled()) {
                 bindPrivilegedService()
@@ -968,7 +981,7 @@ class NetworkWatchService : Service() {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
         private const val PORTAL_INTERVENTION_CHANNEL_ID = "maino_portal_intervention"
-        private const val PORTAL_INTERVENTION_NOTIFICATION_ID = 75
+        const val PORTAL_INTERVENTION_NOTIFICATION_ID = 75
         private const val PORTAL_INTERVENTION_REQUEST_CODE = 7501
         private const val PORTAL_INTERVENTION_COOLDOWN_MS = 120_000L
         private const val PORTAL_TRIGGER_URL = "http://neverssl.com/"
@@ -984,6 +997,8 @@ class NetworkWatchService : Service() {
         private const val LINK_SAMPLE_TICK_MS = 60 * 1_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val PREF_SMART_MOBILE_DATA_ENABLED = "smart_mobile_data_enabled"
+        const val PREF_PORTAL_AUTO_OPEN_ENABLED = "portal_auto_open_enabled"
+        const val ACTION_PORTAL_INTERVENTION_CHANGED = "za.co.wifipilot.ai.PORTAL_INTERVENTION_CHANGED"
         const val ACTION_SMART_MOBILE_DATA_CHANGED = "za.co.wifipilot.ai.SMART_MOBILE_DATA_CHANGED"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
         const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"
