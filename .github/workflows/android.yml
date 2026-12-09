@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, development/captive-portal-floating-recorder ]
+    branches: [ main, development/captive-portal-floating-recorder, development/gesture-recorder-ui-refresh ]
   pull_request:
     branches: [ main, development/portal-detection-alerts, development/captive-portal-recorder ]
   workflow_dispatch:
