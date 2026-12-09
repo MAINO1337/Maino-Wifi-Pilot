@@ -248,7 +248,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 val pageText = try { root?.let(::collectText).orEmpty() } finally {
                     try { root?.recycle() } catch (_: Throwable) { }
                 }
-                val portalVisible = PortalTextDetector.isLikelyPortal(pageText) || isWifiCaptivePortal()
+                val portalVisible = root != null && isPortalWindowVisible(root, pageText)
                 if (portalVisible) {
                     if (!store.autoReplayEnabled) {
                         portalReplayWatchdog = null
@@ -294,6 +294,14 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         portalReplayWatchdog = watchdog
         handler.post(watchdog)
+    }
+
+    private fun isPortalWindowVisible(root: AccessibilityNodeInfo, visibleText: String): Boolean {
+        if (PortalTextDetector.isLikelyPortal(visibleText)) return true
+        val foregroundPackage = root.packageName?.toString().orEmpty()
+        // Some Android captive-portal WebViews expose no useful text. In that case
+        // accept only the platform captive-portal package, never an arbitrary app.
+        return foregroundPackage.contains("captiveportal", ignoreCase = true) && isWifiCaptivePortal()
     }
 
     private fun isSafeToBindRecordingPackage(event: AccessibilityEvent): Boolean {
@@ -892,7 +900,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 return@postDelayed
             }
             val visibleText = try { collectText(root) } catch (_: Throwable) { "" }
-            if (!PortalTextDetector.isLikelyPortal(visibleText) && !isWifiCaptivePortal()) {
+            if (!isPortalWindowVisible(root, visibleText)) {
                 root.recycle()
                 replaying = false
                 replayedThisSession = false
