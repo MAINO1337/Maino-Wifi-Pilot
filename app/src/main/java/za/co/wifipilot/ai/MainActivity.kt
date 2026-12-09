@@ -516,7 +516,10 @@ class MainActivity : Activity() {
     private fun togglePortalIntervention() {
         val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
         val enabled = !prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
-        prefs.edit().putBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, enabled).apply()
+        prefs.edit()
+            .putBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, enabled)
+            .putLong("portal_intervention_last_elapsed", -1L)
+            .apply()
         if (enabled) {
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
