@@ -22,7 +22,7 @@ internal object CaptivePortalProbe {
 
     fun probe(network: Network): Result {
         val connection = network.openConnection(
-            URL("http://connectivitycheck.gstatic.com/generate_204")
+            URL("https://connectivitycheck.gstatic.com/generate_204")
         ) as HttpURLConnection
         return try {
             connection.requestMethod = "GET"
