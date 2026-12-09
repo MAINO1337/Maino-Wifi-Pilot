@@ -253,9 +253,79 @@ class NetworkWatchService : Service() {
                 .putString("last_wifi_transition", "${previousState.name} -> ${wifiState.name}")
                 .putLong("last_wifi_transition_elapsed", SystemClock.elapsedRealtime())
                 .apply()
+            if (wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                mainHandler.post { handleCaptivePortalDetected(previousState) }
+            } else if (wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) {
+                getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
+                getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean("portal_intervention_pending", false)
+                    .putLong("portal_intervention_validated_elapsed", SystemClock.elapsedRealtime())
+                    .apply()
+            }
         }
         publishWifiTelemetry()
         updateNotification()
+    }
+
+    /**
+     * Manual-intervention fallback, independent of saved gesture workflows.
+     * Android 10+ can block activities launched from a background service; in
+     * that case the high-priority notification remains the user-visible route.
+     */
+    private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState) {
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("portal_intervention_pending", false)) return
+        val now = SystemClock.elapsedRealtime()
+        val last = prefs.getLong("portal_intervention_last_elapsed", -1L)
+        if (last >= 0L && now >= last && now - last < PORTAL_INTERVENTION_COOLDOWN_MS) return
+
+        prefs.edit()
+            .putBoolean("portal_intervention_pending", true)
+            .putLong("portal_intervention_last_elapsed", now)
+            .putString("portal_intervention_source", "NETWORK_STATE_TRANSITION")
+            .putString("portal_intervention_previous_state", previousState.name)
+            .apply()
+
+        val openSignIn = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(PORTAL_TRIGGER_URL))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val signInPendingIntent = PendingIntent.getActivity(
+            this,
+            PORTAL_INTERVENTION_REQUEST_CODE,
+            openSignIn,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, PORTAL_INTERVENTION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Wi-Fi sign-in required")
+            .setContentText("Your Wi-Fi portal session may have expired. Open the sign-in page to restore internet.")
+            .setStyle(Notification.BigTextStyle().bigText(
+                "Your Wi-Fi connection is still present, but internet access is blocked by a captive portal. " +
+                    "Open the sign-in page and complete the network's instructions. This works even when no automation is recorded."
+            ))
+            .setContentIntent(signInPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_view,
+                "OPEN WI-FI SIGN-IN",
+                signInPendingIntent
+            )
+            .setCategory(Notification.CATEGORY_ERROR)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(PORTAL_INTERVENTION_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) { }
+
+        // Best-effort foreground launch. If Android's background-activity policy
+        // rejects it, the notification action above remains available.
+        try {
+            startActivity(openSignIn)
+            prefs.edit().putBoolean("portal_intervention_launch_attempted", true).apply()
+        } catch (_: Exception) {
+            prefs.edit().putBoolean("portal_intervention_launch_attempted", false).apply()
+        }
     }
 
     private fun isWifiStabilizerEnabled(): Boolean =
@@ -755,12 +825,23 @@ class NetworkWatchService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Maino WiFi Pilot",
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val portalChannel = NotificationChannel(
+                PORTAL_INTERVENTION_CHANNEL_ID,
+                "Wi-Fi sign-in required",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts when a Wi-Fi captive-portal session expires and manual sign-in is needed."
+                enableVibration(true)
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(portalChannel)
         }
     }
 
@@ -886,6 +967,11 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
+        private const val PORTAL_INTERVENTION_CHANNEL_ID = "maino_portal_intervention"
+        private const val PORTAL_INTERVENTION_NOTIFICATION_ID = 75
+        private const val PORTAL_INTERVENTION_REQUEST_CODE = 7501
+        private const val PORTAL_INTERVENTION_COOLDOWN_MS = 120_000L
+        private const val PORTAL_TRIGGER_URL = "http://neverssl.com/"
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
         private const val SHIZUKU_RECONNECT_DELAY_MS = 1_500L
