@@ -83,7 +83,7 @@ class PortalRecorderEmulatorTest {
         return false
     }
 
-    @Test fun actualAccessibilityRecorderCapturesSimulatorClicks() {
+    @Test fun actualAccessibilityRecorderCapturesTapsAndSwipes() {
         val context = instrumentation.targetContext
         instrumentation.uiAutomation.executeShellCommand(
             "pm grant za.co.wifipilot.ai android.permission.ACCESS_FINE_LOCATION; pm grant za.co.wifipilot.ai android.permission.ACCESS_COARSE_LOCATION"
