@@ -8,8 +8,10 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /** Credential-free local portal test using real native accessibility controls. */
@@ -77,7 +79,34 @@ class PortalSimulationActivity : Activity() {
 
     private fun showTermsPage() {
         showBase("Visitor Access", "As a visitor, public Wi-Fi access is limited to a 2-hour session.")
-        page.addView(text("By continuing, you accept the Terms & Conditions and Privacy Policy.", 15f, white).apply { setPadding(0, dp(24), 0, dp(24)) })
+        page.addView(text("Review the visitor conditions below.", 13f, Color.LTGRAY).apply {
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        val terms = ScrollView(this).apply {
+            id = R.id.portal_terms_scroll
+            isFillViewport = false
+            setBackgroundColor(Color.rgb(25, 30, 28))
+        }
+        val termsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        repeat(9) { index ->
+            termsContent.addView(text(
+                "${index + 1}. Visitor Wi-Fi is provided for temporary access. Please use the connection lawfully, protect other guests' privacy, and disconnect when your visit ends.",
+                13f, white
+            ).apply { gravity = Gravity.START; setPadding(0, 0, 0, dp(18)) })
+        }
+        terms.addView(termsContent, ScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(terms, LinearLayout.LayoutParams(-1, dp(210)).apply { topMargin = dp(6) })
+        page.addView(CheckBox(this).apply {
+            id = R.id.portal_remember_device
+            text = "Remember this device"
+            contentDescription = "Remember this device"
+            setTextColor(white)
+            buttonTintList = android.content.res.ColorStateList.valueOf(lime)
+            setPadding(dp(4), dp(6), 0, dp(6))
+        }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         addMainButton("BACK") { showVisitorPage() }
         addMainButton("CONTINUE") { showConnectionPage() }
     }
