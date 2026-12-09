@@ -44,6 +44,8 @@ class MainActivitySmokeTest {
                     "PORTAL WORKSPACE",
                     "OPEN PORTAL WORKSPACE",
                     "ENABLE AUTOMATIC REPLAY",
+                    "AUTOMATIC PORTAL INTERVENTION",
+                    "DISABLE AUTOMATIC PORTAL INTERVENTION",
                     "SYSTEM AUTHORISATION",
                     "SMART MOBILE DATA"
                 )
