@@ -719,7 +719,7 @@ class PortalAccessibilityService : AccessibilityService() {
             val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
             val dispatched = dispatchGesture(
                 GestureDescription.Builder().addStroke(stroke).build(),
-                object : GestureResultCallback() {
+                object : AccessibilityService.GestureResultCallback() {
                     override fun onCompleted(description: GestureDescription?) {
                         if (gestureCaptureOverlay === layer) layer.setPassThrough(false)
                     }
@@ -866,14 +866,27 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun dispatchRecordedGesture(step: PortalClickStep): Boolean {
         if (step.path.isEmpty()) return dispatchRecordedTap(step)
         val metrics = resources.displayMetrics
-        val path = Path()
-        val first = step.path.first()
-        path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
-        step.path.drop(1).forEach { point ->
-            path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
+        val currentRotation = try { windowManager?.defaultDisplay?.rotation ?: step.displayRotation } catch (_: Exception) { step.displayRotation }
+        val adjustedPoints = step.path.map { point ->
+            var x = point.xNorm
+            var y = point.yNorm
+            if (step.displayRotation in 0..3 && currentRotation in 0..3) {
+                when ((currentRotation - step.displayRotation + 4) % 4) {
+                    1 -> { val oldX = x; x = 1f - y; y = oldX }
+                    2 -> { x = 1f - x; y = 1f - y }
+                    3 -> { val oldX = x; x = y; y = 1f - oldX }
+                }
+            }
+            x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         }
-        if (step.path.size == 1) {
-            path.lineTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+        val path = Path()
+        val first = adjustedPoints.first()
+        path.moveTo(first.first * metrics.widthPixels, first.second * metrics.heightPixels)
+        adjustedPoints.drop(1).forEach { point ->
+            path.lineTo(point.first * metrics.widthPixels, point.second * metrics.heightPixels)
+        }
+        if (adjustedPoints.size == 1) {
+            path.lineTo(first.first * metrics.widthPixels, first.second * metrics.heightPixels)
         }
         val duration = step.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
         return dispatchGesture(
