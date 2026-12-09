@@ -104,6 +104,16 @@ internal object PortalTextDetector {
     fun classify(visibleText: String): PortalPageState =
         findHandler(visibleText)?.state ?: PortalPageState.NOT_PORTAL
 
+    /** HTML-aware fallback for a controlled portal WebView; no form values are read or submitted. */
+    fun classifyHtml(html: String, pageUrl: String): PortalPageState {
+        val analysis = PortalHtmlFormAnalyzer.analyze(html, pageUrl)
+        return when (analysis.preferredForm?.kind) {
+            PortalFormKind.LOGIN -> PortalPageState.LOGIN_REQUIRED
+            PortalFormKind.TERMS -> PortalPageState.TERMS_ACCEPTANCE
+            else -> classify(analysis.visibleText)
+        }
+    }
+
     /**
      * Completion screens are recognised for diagnostics but must not trigger
      * another replay while Android is finishing internet validation.
