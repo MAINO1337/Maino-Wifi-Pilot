@@ -49,7 +49,7 @@ internal object PortalWorkflowCodec {
             step.coordinateSource,
             step.actionType,
             step.durationMs.toString(),
-            encodeField(step.path.joinToString(";") { `${it.xNorm},${it.yNorm},${it.timeMs}` }),
+            encodeField(step.path.joinToString(";") { "${it.xNorm},${it.yNorm},${it.timeMs}" }),
             when (step.isChecked) { true -> "1"; false -> "0"; null -> "" }
         ).joinToString("|")
     }
@@ -113,7 +113,7 @@ internal object PortalWorkflowCodec {
 }
 
 /**
- * Stores only click selectors and timing. It deliberately does not record
+ * Stores interaction selectors, timing and gesture paths. It deliberately does not record
  * typed text, passwords, cookies, page contents, or form values.
  */
 internal class PortalWorkflowStore(context: Context) {
