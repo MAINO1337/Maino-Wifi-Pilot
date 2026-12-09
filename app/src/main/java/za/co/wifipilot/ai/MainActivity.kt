@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private var pendingWifiStabilizerPermission = false
     private var pendingSmartMobileDataPermission = false
     private var terminalEventLine = "BOOT COMPLETE // awaiting live telemetry"
+    private var terminalCursorVisible = true
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
     private lateinit var accessibilityIndicator: TextView
@@ -59,6 +60,8 @@ class MainActivity : Activity() {
             if (!isFinishing) {
                 refreshFeatureIndicators()
                 refreshShizukuStatus()
+                terminalCursorVisible = !terminalCursorVisible
+                refreshTerminalDashboard()
                 statusHandler.postDelayed(this, 2_000L)
             }
         }
@@ -188,7 +191,7 @@ class MainActivity : Activity() {
         root.addView(text("WIFI PILOT  [FIELD TERMINAL]", 21f, white, true).apply {
             setPadding(0, dp(5), 0, dp(3))
         })
-        root.addView(text("BUILD: ANDROID 14 COMPATIBLE  •  MODE: LOCAL CONTROL", 9f, muted))
+        root.addView(text("ANDROID 14 TARGET  •  HONOR DEVICE VALIDATION PENDING", 9f, muted))
         gap(root, 12)
 
         val terminalFrame = card().apply {
@@ -204,7 +207,7 @@ class MainActivity : Activity() {
         }
         terminalHeader.addView(text("●", 11f, phosphor, true))
         terminalHeader.addView(text("  MAINFRAME / LIVE SYSTEM DIAGNOSTICS", 10f, phosphor, true))
-        terminalHeader.addView(text("  [ONLINE]", 9f, amber, true).apply { gravity = Gravity.END })
+        terminalHeader.addView(text("  [LOCAL]", 9f, amber, true).apply { gravity = Gravity.END })
         terminalFrame.addView(terminalHeader)
         gap(terminalFrame, 8)
         terminalFrame.addView(text("────────────────────────────────────", 10f, 0xFF527A45.toInt()))
@@ -765,7 +768,7 @@ class MainActivity : Activity() {
             append("RECOVERY.POLICY  : ").append(recovery.replace('_', ' ')).append("\n")
             append("MOBILE.DATA      : ").append(if (mobileData) "ENABLED" else "DISABLED").append("\n")
             append("----------------------------------------\n")
-            append("> ").append(terminalEventLine.take(900)).append("_")
+            append("> ").append(terminalEventLine.take(900)).append(if (terminalCursorVisible) "█" else " ")
         }
     }
 
