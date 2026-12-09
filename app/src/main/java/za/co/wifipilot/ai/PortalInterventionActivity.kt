@@ -56,7 +56,7 @@ class PortalInterventionActivity : Activity() {
         }
 
         previousBoundNetwork = readPreviousBoundNetwork(savedInstanceState)
-            ?: if (savedInstanceState == null) connectivity.boundNetworkForProcess() else null
+            ?: if (savedInstanceState == null) connectivity.boundNetworkForProcess else null
 
         val bound = try { connectivity.bindProcessToNetwork(network) } catch (_: SecurityException) { false }
         buildInterface()
@@ -128,11 +128,11 @@ class PortalInterventionActivity : Activity() {
                     return scheme != "http" && scheme != "https"
                 }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    progress.visibility = android.view.View.VISIBLE
+                    progress.setVisibility(android.view.View.VISIBLE)
                     status.text = "Loading the Wi-Fi sign-in page…"
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    progress.visibility = android.view.View.GONE
+                    progress.setVisibility(android.view.View.GONE)
                     if (!connectivity.getNetworkCapabilities(network)
                             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).orFalse()) {
                         status.text = "Complete the network's sign-in or visitor acceptance steps. Maino does not enter credentials or submit forms for you."
