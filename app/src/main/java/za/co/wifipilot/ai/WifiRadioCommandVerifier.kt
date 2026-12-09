@@ -16,6 +16,11 @@ internal object WifiRadioCommandVerifier {
             !output.contains("Permission Denial", ignoreCase = true) &&
             !output.contains("not allowed", ignoreCase = true)
 
+    /** Do not start the follow-up scan unless the radio cycle and enabled readback both pass. */
+    fun shouldRequestPostRecoveryScan(radioRecovery: String, wifiStatus: String): Boolean =
+        radioRecovery.contains("wifi_radio_cycle=VERIFIED", ignoreCase = true) &&
+            parseState(wifiStatus) == RadioState.ENABLED
+
     fun isCycleVerified(
         disableCommand: String,
         disabledReadback: String,
