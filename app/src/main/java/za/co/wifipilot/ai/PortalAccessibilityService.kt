@@ -853,7 +853,7 @@ class PortalAccessibilityService : AccessibilityService() {
         val coordinateFirst = step.coordinateSource == "touch" ||
             step.className.contains("WebView", true) ||
             step.text.equals("WebView control", true) ||
-            step.viewId.isBlank()
+            (step.viewId.isBlank() && step.text.isBlank())
         if (coordinateFirst && step.path.isNotEmpty() && step.actionType != "TOGGLE") {
             if (dispatchRecordedGesture(step)) return true
         }
