@@ -1054,6 +1054,7 @@ class NetworkWatchService : Service() {
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
+        private const val LINK_DIAGNOSIS_MAX_AGE_MS = 30_000L
         private const val KEEP_ALIVE_START_DELAY_MS = 8_000L
         const val PREF_WIFI_STABILIZER_ENABLED = "wifi_stabilizer_enabled"
         const val ACTION_WIFI_STABILIZER_CHANGED = "za.co.wifipilot.ai.WIFI_STABILIZER_CHANGED"
