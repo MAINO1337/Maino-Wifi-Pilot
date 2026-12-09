@@ -636,7 +636,7 @@ class MainActivity : Activity() {
         val policyConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
         val smartMobileDataEnabled = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
         val dataControllerActive = smartMobileDataEnabled && monitorRunning && bridgeBound && policyConfirmed
-        smartMobileDataToggle.text = if (smartMobileDataEnabled) "Smart Mobile Data: ON" else "Smart Mobile Data: OFF"
+        smartMobileDataToggle.text = if (smartMobileDataEnabled) "DISABLE SMART FAILOVER" else "ENABLE SMART FAILOVER"
         smartMobileDataToggle.setTextColor(if (smartMobileDataEnabled) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
         val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
         val linkFault = prefs.getString("wifi_link_fault", "WAITING_FOR_LINK_PROPERTIES")
