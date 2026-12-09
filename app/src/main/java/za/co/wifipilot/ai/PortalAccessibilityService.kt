@@ -245,10 +245,13 @@ class PortalAccessibilityService : AccessibilityService() {
                 }
 
                 val root = rootInActiveWindow
-                val pageText = try { root?.let(::collectText).orEmpty() } finally {
+                val portalVisible = try {
+                    root != null && isPortalWindowVisible(root, collectText(root))
+                } catch (_: Throwable) {
+                    false
+                } finally {
                     try { root?.recycle() } catch (_: Throwable) { }
                 }
-                val portalVisible = root != null && isPortalWindowVisible(root, pageText)
                 if (portalVisible) {
                     if (!store.autoReplayEnabled) {
                         portalReplayWatchdog = null
