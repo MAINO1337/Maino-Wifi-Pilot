@@ -945,10 +945,10 @@ class PortalAccessibilityService : AccessibilityService() {
             return
         }
         val settled = AtomicBoolean(false)
-        lateinit var timeout: Runnable
+        var timeout: Runnable? = null
         val settle: (Boolean) -> Unit = { succeeded ->
             if (settled.compareAndSet(false, true)) {
-                handler.removeCallbacks(timeout)
+                timeout?.let(handler::removeCallbacks)
                 if (succeeded) {
                     completion(true)
                 } else if (attempt + 1 < MAX_GESTURE_DISPATCH_ATTEMPTS) {
@@ -977,7 +977,7 @@ class PortalAccessibilityService : AccessibilityService() {
         if (!accepted) {
             settle(false)
         } else {
-            handler.postDelayed(timeout, GESTURE_CALLBACK_TIMEOUT_MS)
+            timeout?.let { handler.postDelayed(it, GESTURE_CALLBACK_TIMEOUT_MS) }
         }
     }
 
