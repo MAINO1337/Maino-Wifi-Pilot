@@ -42,7 +42,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("unifi") || body.contains("ubiquiti")) add("vendor-marker")
             if (body.contains("hotspotconfig") || body.contains("authorized")) add("hotspot-api-marker")
         }
-        val score = evidence.sumOf { if (it == "guest-session-path") 55 else if (it == "hotspot-api-marker") 30 else 20 }
+        val score = evidence.fold(0) { total, item -> total + if (item == "guest-session-path") 55 else if (item == "hotspot-api-marker") 30 else 20 }
         return match("unifi", "UniFi", score, evidence)
     }
 
@@ -55,7 +55,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("portal_login_page_config")) add("aruba-page-config")
             if (body.contains("aruba")) add("vendor-marker")
         }
-        val score = evidence.sumOf { when (it) {
+        val score = evidence.fold(0) { total, item -> total + when (item) {
             "aruba-cloudguest-host" -> 65
             "aruba-page-config" -> 45
             "portal-login-path" -> 20
@@ -71,7 +71,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("cisco") && (body.contains("webauth") || body.contains("web auth"))) add("cisco-web-auth-marker")
             if (body.contains("switch_url") && body.contains("magic")) add("network-auth-parameters")
         }
-        val score = evidence.sumOf { if (it == "cisco-web-auth-marker") 45 else 25 }
+        val score = evidence.fold(0) { total, item -> total + if (item == "cisco-web-auth-marker") 45 else 25 }
         return match("cisco", "Cisco", score, evidence)
     }
 
@@ -82,7 +82,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("fortinet") || body.contains("fortigate")) add("vendor-marker")
             if (body.contains("magic") && body.contains("redir")) add("redirect-parameters")
         }
-        val score = evidence.sumOf { if (it == "fortigate-auth-path") 55 else 25 }
+        val score = evidence.fold(0) { total, item -> total + if (item == "fortigate-auth-path") 55 else 25 }
         return match("fortinet", "Fortinet", score, evidence)
     }
 
@@ -92,7 +92,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("wifidog")) add("wifidog-page-marker")
             if (body.contains("chilli_query") || body.contains("uamip")) add("chilli-auth-marker")
         }
-        val score = evidence.sumOf { if (it == "wifidog-page-marker") 55 else 35 }
+        val score = evidence.fold(0) { total, item -> total + if (item == "wifidog-page-marker") 55 else 35 }
         return match("wifidog_or_chilli", "WiFiDog / CoovaChilli", score, evidence)
     }
 
