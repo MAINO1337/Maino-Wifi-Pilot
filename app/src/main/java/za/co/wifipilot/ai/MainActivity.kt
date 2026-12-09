@@ -732,6 +732,8 @@ class MainActivity : Activity() {
             else -> "NOT CONFIGURED"
         }
         val battery = Android14Workarounds.batteryOptimizationIgnored(this)
+        val notificationsAllowed = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val shizukuInstalled = try {
             packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
             true
@@ -763,6 +765,7 @@ class MainActivity : Activity() {
             append("SHIZUKU.ACCESS   : ").append(if (shizukuGranted) "GRANTED" else "NOT GRANTED").append("\n")
             append("USER.SERVICE     : ").append(if (bridgeBound) "CONNECTED" else "NOT CONNECTED").append("\n")
             append("BACKGROUND      : ").append(if (battery) "EXEMPTION ACTIVE" else "RESTRICTIONS PRESENT").append("\n")
+            append("NOTIFICATIONS   : ").append(if (notificationsAllowed) "PERMITTED" else "BLOCKED").append("\n")
             append("LINK.PREDICTION  : ").append(prediction.replace('_', ' ')).append("\n")
             append("FAULT.DIAGNOSIS  : ").append(fault.replace('_', ' ')).append("\n")
             append("RECOVERY.POLICY  : ").append(recovery.replace('_', ' ')).append("\n")
