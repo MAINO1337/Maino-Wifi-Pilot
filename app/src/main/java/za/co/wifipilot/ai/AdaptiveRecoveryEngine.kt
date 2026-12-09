@@ -12,6 +12,9 @@ internal object AdaptiveRecoveryEngine {
         WAIT_FOR_VALIDATION,
         OPEN_CAPTIVE_PORTAL_SIGN_IN,
         CHECK_WIFI_SETTINGS,
+        CHECK_DHCP_CONFIGURATION,
+        CHECK_DNS_CONFIGURATION,
+        CHECK_ROUTER_ROUTING,
         IMPROVE_ACCESS_POINT_PROXIMITY,
         CHECK_ROUTER_OR_UPSTREAM,
         COOLDOWN,
@@ -23,7 +26,8 @@ internal object AdaptiveRecoveryEngine {
         val rssiDbm: Int,
         val consecutiveUnvalidatedSamples: Int,
         val lastRecoveryAttemptElapsedMs: Long?,
-        val nowElapsedMs: Long
+        val nowElapsedMs: Long,
+        val linkFault: WifiLinkFaultClassifier.Fault? = null
     )
 
     data class Assessment(
@@ -56,6 +60,36 @@ internal object AdaptiveRecoveryEngine {
             return Assessment(Action.COOLDOWN, Severity.NOTICE,
                 "A recent recovery attempt is still inside its cooldown; avoid repeating an ineffective action.",
                 streak, cooldownRemaining)
+        }
+
+        val faultPlan = input.linkFault?.let { fault ->
+            when (fault) {
+                WifiLinkFaultClassifier.Fault.NOT_WIFI -> Action.CHECK_WIFI_SETTINGS to
+                    "Android does not report this active network as Wi-Fi; inspect the selected network."
+                WifiLinkFaultClassifier.Fault.CAPTIVE_PORTAL -> Action.OPEN_CAPTIVE_PORTAL_SIGN_IN to
+                    "A captive portal is reported; complete the network sign-in instead of resetting the Wi-Fi radio."
+                WifiLinkFaultClassifier.Fault.INTERNET_VALIDATED -> Action.OBSERVE to
+                    "Android validates internet access; no recovery action is needed."
+                WifiLinkFaultClassifier.Fault.DHCP_NO_USABLE_ADDRESS -> Action.CHECK_DHCP_CONFIGURATION to
+                    "No usable Wi-Fi IP address is present; check DHCP lease assignment and address configuration."
+                WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING -> Action.CHECK_DNS_CONFIGURATION to
+                    "The Wi-Fi link has no advertised DNS servers; inspect router DHCP/DNS configuration."
+                WifiLinkFaultClassifier.Fault.DEFAULT_ROUTE_MISSING -> Action.CHECK_ROUTER_ROUTING to
+                    "The Wi-Fi link has no default route; inspect gateway and router route advertisement."
+                WifiLinkFaultClassifier.Fault.INTERNET_CAPABILITY_MISSING -> Action.CHECK_WIFI_SETTINGS to
+                    "Android reports no internet capability for this Wi-Fi network; inspect network configuration."
+                WifiLinkFaultClassifier.Fault.UPSTREAM_OR_DNS_UNREACHABLE -> Action.CHECK_ROUTER_OR_UPSTREAM to
+                    "Local IP, DNS and route data exist, but internet is not validated; test router, DNS reachability and upstream service."
+            }
+        }
+        if (faultPlan != null && faultPlan.first != Action.OBSERVE) {
+            val (action, reason) = faultPlan
+            val severity = when (action) {
+                Action.OPEN_CAPTIVE_PORTAL_SIGN_IN, Action.CHECK_DHCP_CONFIGURATION,
+                Action.CHECK_DNS_CONFIGURATION, Action.CHECK_ROUTER_ROUTING -> Severity.WARNING
+                else -> Severity.NOTICE
+            }
+            return Assessment(action, severity, reason, streak, 0L)
         }
 
         if (streak >= CRITICAL_FAILURE_THRESHOLD) {
