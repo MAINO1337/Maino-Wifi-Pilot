@@ -103,34 +103,47 @@ class PortalRecorderEmulatorTest {
             Thread.sleep(1_000)
             assertTrue("Floating recorder Start Recording button was not exposed", clickVisible("Start Recording"))
             Thread.sleep(500)
-            scenario.onActivity { activity ->
-                fun click(label: String) {
+            fun clickPortalButton(label: String) {
+                scenario.onActivity { activity ->
                     val node = activity.window.decorView
                     fun find(view: android.view.View): android.widget.Button? {
                         if (view is android.widget.Button && view.text?.toString() == label) return view
                         if (view is android.view.ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
                         return null
                     }
-                    val button = find(node) ?: throw AssertionError("Missing portal control: $label")
-                    tapView(button)
+                    tapView(find(node) ?: throw AssertionError("Missing portal control: $label"))
                 }
-                click("CONTINUE")
-                click("I'm just visiting")
-                click("CONTINUE")
+                Thread.sleep(350)
             }
+            clickPortalButton("CONTINUE")
+            clickPortalButton("I'm just visiting")
+            clickPortalButton("CONTINUE")
+
+            // A real one-finger swipe must be saved as a gesture path, not flattened into a click.
+            val metrics = context.resources.displayMetrics
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val xStart = metrics.widthPixels * 0.82f
+            val xEnd = metrics.widthPixels * 0.18f
+            val y = metrics.heightPixels * 0.52f
+            val down = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, xStart, y, 0)
+            val move1 = android.view.MotionEvent.obtain(downTime, downTime + 100L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.62f, y, 0)
+            val move2 = android.view.MotionEvent.obtain(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.38f, y, 0)
+            val up = android.view.MotionEvent.obtain(downTime, downTime + 360L, android.view.MotionEvent.ACTION_UP, xEnd, y, 0)
+            try {
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(down, true))
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(move1, true))
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(move2, true))
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(up, true))
+            } finally {
+                down.recycle(); move1.recycle(); move2.recycle(); up.recycle()
+            }
+            Thread.sleep(450)
             Thread.sleep(5_700)
-            scenario.onActivity { activity ->
-                val buttons = activity.window.decorView
-                fun find(view: android.view.View): android.widget.Button? {
-                    if (view is android.widget.Button && view.text?.toString() == "CONTINUE") return view
-                    if (view is android.view.ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
-                    return null
-                }
-                tapView(find(buttons) ?: throw AssertionError("Final success-card Continue button missing"))
-            }
+            clickPortalButton("CONTINUE")
             Thread.sleep(1_000)
-            assertTrue("Recorder did not persist any portal interactions", store.loadSteps().size >= 3)
-            assertTrue("Recorder did not capture the initial overlay + main portal + terms + final overlay sequence", store.loadSteps().size >= 3)
+            val saved = store.loadSteps()
+            assertTrue("Recorder did not persist portal interactions", saved.size >= 4)
+            assertTrue("Recorder did not preserve the swipe as a gesture action", saved.any { it.actionType == "SWIPE" })
         }
         context.sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(context.packageName))
     }
