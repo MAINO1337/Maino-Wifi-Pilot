@@ -51,10 +51,24 @@ jobs:
         run: |
           test -s app/build/outputs/apk/debug/app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify package identity and record checksum
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='za.co.wifipilot.ai'"
+          sha256sum "$APK" | tee app/build/outputs/apk/debug/SHA256SUMS.txt
+          {
+            echo "### Installable APK"
+            echo "- Application ID: za.co.wifipilot.ai"
+            echo "- SHA-256:"
+            echo '  `'$(sha256sum "$APK" | cut -d ' ' -f 1)'`'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
           name: Maino-WiFi-Pilot-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
