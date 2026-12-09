@@ -19,6 +19,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.app.ActivityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -30,6 +31,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var compatibility: TextView
     private lateinit var systemAccess: TextView
+    private lateinit var terminalOutput: TextView
+    private lateinit var terminalCommandInput: EditText
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
     private lateinit var smartMobileDataToggle: Button
@@ -62,7 +65,7 @@ class MainActivity : Activity() {
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(4)
+    ).daemon(false).processNameSuffix("privileged").debuggable(true).version(5)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -322,7 +325,56 @@ class MainActivity : Activity() {
         root.addView(access)
         addGap(root, 18)
 
-        section(root, "04", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
+        section(root, "04", "Shizuku command centre", "Rish-compatible privileged bridge • fixed safe command allowlist")
+        val commandCentre = panel()
+        commandCentre.addView(text("PRIVILEGED TERMINAL", 11f, cyan, true))
+        commandCentre.addView(text(
+            "Uses Maino's existing Shizuku UserService. Approved Wi-Fi/network diagnostics and recovery only; arbitrary shell scripts are blocked.",
+            12f, muted
+        ).apply { setPadding(0, dp(7), 0, dp(10)) })
+        terminalCommandInput = EditText(this).apply {
+            hint = "help | wifi status | wifi diagnostics | wifi recover | wifi scan | network status"
+            setSingleLine(true)
+            textSize = 12f
+            setTextColor(white)
+            setHintTextColor(muted)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF08121E.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), line)
+            }
+        }
+        commandCentre.addView(terminalCommandInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(50)
+        ))
+        addGap(commandCentre, 8)
+        addAction(commandCentre, action("RUN APPROVED COMMAND") {
+            executeTerminalCommand(terminalCommandInput.text.toString())
+        })
+        addAction(commandCentre, action("INJECT ALL WI-FI WORKAROUNDS", true) {
+            AlertDialog.Builder(this)
+                .setTitle("Apply Wi-Fi recovery sequence?")
+                .setMessage("Maino will verify Shizuku access, cycle the Wi-Fi radio, request a fresh scan and read back Wi-Fi service state. Your current Wi-Fi connection will briefly disconnect. Saved credentials are not changed. Continue?")
+                .setPositiveButton("Inject workarounds") { _, _ -> executeWorkaroundInjection() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        })
+        terminalOutput = text("○ TERMINAL READY\nConnect Shizuku and grant Maino permission to begin.", 11f, muted).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF050A10.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), line)
+            }
+        }
+        commandCentre.addView(terminalOutput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(190)
+        ))
+        root.addView(commandCentre)
+        addGap(root, 18)
+
+        section(root, "05", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
         val connectivity = panel()
         connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
         connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
@@ -850,6 +902,40 @@ class MainActivity : Activity() {
                 systemAccess.text = "ADVANCED SYSTEM ACCESS\nCould not start UserService: ${t.message}"
             }
         }
+    }
+
+    private fun executeTerminalCommand(command: String) {
+        val service = privilegedService
+        if (service == null) {
+            terminalOutput.text = "WAITING FOR SHIZUKU\nConnect Shizuku and grant Maino permission first."
+            bindPrivilegedService()
+            return
+        }
+        terminalOutput.text = "RUNNING\n$command"
+        Thread({
+            val result = try { service.runTerminalCommand(command) }
+            catch (t: Throwable) { "FAILED: \${t.javaClass.simpleName}: \${t.message}" }
+            runOnUiThread {
+                if (!isFinishing) terminalOutput.text = "COMMAND: $command\n\n$result"
+            }
+        }, "MainoTerminalCommand").start()
+    }
+
+    private fun executeWorkaroundInjection() {
+        val service = privilegedService
+        if (service == null) {
+            terminalOutput.text = "WAITING FOR SHIZUKU\nConnect Shizuku and grant Maino permission first."
+            bindPrivilegedService()
+            return
+        }
+        terminalOutput.text = "RUNNING WORKAROUND SEQUENCE\nDo not toggle Wi-Fi manually while this is running."
+        Thread({
+            val result = try { service.injectWifiWorkarounds() }
+            catch (t: Throwable) { "FAILED: \${t.javaClass.simpleName}: \${t.message}" }
+            runOnUiThread {
+                if (!isFinishing) terminalOutput.text = "WORKAROUND INJECTION REPORT\n\n$result"
+            }
+        }, "MainoWorkaroundInjection").start()
     }
 
     private fun executeMobileDataPolicy() {
