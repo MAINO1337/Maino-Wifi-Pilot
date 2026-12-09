@@ -916,19 +916,66 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal replay paused: the foreground page no longer matches a captive portal.")
                 return@postDelayed
             }
+            val stateBeforeAction = PortalTextDetector.classify(visibleText)
             performRecordedStep(root, step) { success ->
                 if (!success) {
                     replaying = false
                     replayedThisSession = false
                     notifyStatus("Portal replay stopped: Android could not complete a recorded action safely.")
-                } else if (store.autoReplayEnabled && store.isCurrentWifiProfile(this) && !isWifiValidated()) {
-                    startReplay(steps, index + 1)
                 } else {
-                    replaying = false
+                    awaitPortalUiTransition(stateBeforeAction) { nextState ->
+                        when {
+                            nextState == PortalPageState.PORTAL_COMPLETE -> {
+                                replaying = false
+                                notifyStatus("Portal reports a completed connection. Waiting for Android to validate Wi-Fi internet.")
+                            }
+                            nextState == PortalPageState.NOT_PORTAL && !isWifiCaptivePortal() -> {
+                                replaying = false
+                                replayedThisSession = false
+                                notifyStatus("Portal replay paused because the portal page disappeared before the Wi-Fi connection was validated.")
+                            }
+                            store.autoReplayEnabled && store.isCurrentWifiProfile(this) && !isWifiValidated() ->
+                                startReplay(steps, index + 1)
+                            else -> replaying = false
+                        }
+                    }
                 }
             }
             root.recycle()
         }, step.delayMs.coerceIn(0L, 30_000L))
+    }
+
+    /**
+     * After each successful interaction, watch the visible portal state for a transition.
+     * Navigation actions advance as soon as the next portal state is recognised; controls
+     * that do not navigate receive a bounded settle window before the next recorded action.
+     */
+    private fun awaitPortalUiTransition(
+        previousState: PortalPageState,
+        completion: (PortalPageState) -> Unit
+    ) {
+        val started = SystemClock.elapsedRealtime()
+        val poll = object : Runnable {
+            override fun run() {
+                val root = rootInActiveWindow
+                val currentState = try {
+                    root?.let { PortalTextDetector.classify(collectText(it)) } ?: PortalPageState.NOT_PORTAL
+                } catch (_: Throwable) {
+                    PortalPageState.NOT_PORTAL
+                } finally {
+                    try { root?.recycle() } catch (_: Throwable) { }
+                }
+                val elapsed = SystemClock.elapsedRealtime() - started
+                val stateChanged = currentState != PortalPageState.NOT_PORTAL && currentState != previousState
+                if (currentState == PortalPageState.PORTAL_COMPLETE || stateChanged ||
+                    elapsed >= PORTAL_STATE_WAIT_TIMEOUT_MS) {
+                    completion(currentState)
+                } else {
+                    handler.postDelayed(this, PORTAL_STATE_POLL_INTERVAL_MS)
+                }
+            }
+        }
+        handler.postDelayed(poll, PORTAL_STATE_POLL_INTERVAL_MS)
     }
 
     /**
@@ -1260,6 +1307,8 @@ class PortalAccessibilityService : AccessibilityService() {
         private const val PORTAL_UI_WAIT_TIMEOUT_MS = 45_000L
         private const val PORTAL_UI_POLL_INTERVAL_MS = 700L
         private const val PORTAL_ACTION_SETTLE_MS = 500L
+        private const val PORTAL_STATE_POLL_INTERVAL_MS = 250L
+        private const val PORTAL_STATE_WAIT_TIMEOUT_MS = 1_800L
         private const val MAX_GESTURE_DISPATCH_ATTEMPTS = 4
         private const val GESTURE_CALLBACK_TIMEOUT_MS = 2_500L
         private val GESTURE_RETRY_DELAYS_MS = longArrayOf(120L, 260L, 520L)
