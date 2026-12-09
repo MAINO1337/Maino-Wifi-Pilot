@@ -63,6 +63,62 @@ class PortalRecorderEmulatorTest {
         )
     }
 
+    private fun multiPointerEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        ids: IntArray,
+        xs: FloatArray,
+        ys: FloatArray
+    ): android.view.MotionEvent {
+        val properties = Array(ids.size) { index ->
+            android.view.MotionEvent.PointerProperties().apply {
+                id = ids[index]
+                toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coordinates = Array(ids.size) { index ->
+            android.view.MotionEvent.PointerCoords().apply {
+                x = xs[index]
+                y = ys[index]
+                pressure = 1f
+                size = 1f
+            }
+        }
+        return android.view.MotionEvent.obtain(
+            downTime, eventTime, action, ids.size,
+            properties, coordinates, 0, 0, 1f, 1f, 0, 0,
+            android.view.InputDevice.SOURCE_TOUCHSCREEN, 0
+        )
+    }
+
+    private fun pinchView(view: android.view.View) {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val y = location[1] + view.height * 0.5f
+        val xLeft = location[0] + view.width * 0.25f
+        val xRight = location[0] + view.width * 0.75f
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val pointerDownAction = android.view.MotionEvent.ACTION_POINTER_DOWN or
+            (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val pointerUpAction = android.view.MotionEvent.ACTION_POINTER_UP or
+            (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val events = listOf(
+            multiPointerEvent(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, intArrayOf(0), floatArrayOf(xLeft), floatArrayOf(y)),
+            multiPointerEvent(downTime, downTime + 80L, pointerDownAction, intArrayOf(0, 1), floatArrayOf(xLeft, xRight), floatArrayOf(y, y)),
+            multiPointerEvent(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, intArrayOf(0, 1), floatArrayOf(xLeft + view.width * 0.12f, xRight - view.width * 0.12f), floatArrayOf(y, y)),
+            multiPointerEvent(downTime, downTime + 360L, pointerUpAction, intArrayOf(0, 1), floatArrayOf(xLeft + view.width * 0.12f, xRight - view.width * 0.12f), floatArrayOf(y, y)),
+            multiPointerEvent(downTime, downTime + 440L, android.view.MotionEvent.ACTION_UP, intArrayOf(0), floatArrayOf(xLeft + view.width * 0.12f), floatArrayOf(y))
+        )
+        try {
+            events.forEach { event ->
+                assertTrue("Emulator rejected multi-touch injection", instrumentation.uiAutomation.injectInputEvent(event, true))
+            }
+        } finally {
+            events.forEach { it.recycle() }
+        }
+    }
+
     private fun swipeView(view: android.view.View) {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
@@ -184,6 +240,14 @@ class PortalRecorderEmulatorTest {
             }
             Thread.sleep(250)
 
+            // Two-finger pinch is recorded as two independent, synchronised strokes.
+            scenario.onActivity { activity ->
+                val scroll = activity.findViewById<android.widget.ScrollView>(R.id.portal_terms_scroll)
+                    ?: throw AssertionError("Portal terms scroll view missing")
+                pinchView(scroll)
+            }
+            Thread.sleep(650)
+
             clickPortalButton("CONTINUE")
             Thread.sleep(5_700)
             clickPortalButton("CONTINUE")
@@ -191,6 +255,7 @@ class PortalRecorderEmulatorTest {
             val saved = store.loadSteps()
             assertTrue("Recorder did not persist portal interactions", saved.size >= 6)
             assertTrue("Recorder did not preserve the swipe as a gesture action", saved.any { it.actionType == "SWIPE" })
+            assertTrue("Recorder did not preserve two-finger gesture strokes", saved.any { it.actionType == "MULTI_TOUCH" && it.path.map { point -> point.pointerId }.distinct().size >= 2 })
             assertTrue("Recorder did not preserve the checkbox state", saved.any { it.actionType == "TOGGLE" && it.isChecked == true })
             assertTrue("Recorder did not enrich normal taps with button labels", saved.any { it.text.contains("CONTINUE", ignoreCase = true) })
             assertTrue("Recorder did not capture the visitor option label", saved.any { it.text.contains("just visiting", ignoreCase = true) })
