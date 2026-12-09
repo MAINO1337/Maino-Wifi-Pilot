@@ -38,14 +38,39 @@ class PortalRecorderEmulatorTest {
         return null
     }
 
+    private fun fingerEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float
+    ): android.view.MotionEvent {
+        val properties = android.view.MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+        }
+        val coordinates = android.view.MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = 1f
+            size = 1f
+        }
+        return android.view.MotionEvent.obtain(
+            downTime, eventTime, action, 1,
+            arrayOf(properties), arrayOf(coordinates),
+            0, 0, 1f, 1f, 0, 0,
+            android.view.InputDevice.SOURCE_TOUCHSCREEN, 0
+        )
+    }
+
     private fun tapView(view: android.view.View) {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
         val x = location[0] + view.width / 2f
         val y = location[1] + view.height / 2f
         val downTime = android.os.SystemClock.uptimeMillis()
-        val down = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = android.view.MotionEvent.obtain(downTime, downTime + 80L, android.view.MotionEvent.ACTION_UP, x, y, 0)
+        val down = fingerEvent(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, x, y)
+        val up = fingerEvent(downTime, downTime + 80L, android.view.MotionEvent.ACTION_UP, x, y)
         try {
             assertTrue("Emulator rejected touch DOWN injection", instrumentation.uiAutomation.injectInputEvent(down, true))
             assertTrue("Emulator rejected touch UP injection", instrumentation.uiAutomation.injectInputEvent(up, true))
@@ -125,10 +150,10 @@ class PortalRecorderEmulatorTest {
             val xStart = metrics.widthPixels * 0.82f
             val xEnd = metrics.widthPixels * 0.18f
             val y = metrics.heightPixels * 0.52f
-            val down = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, xStart, y, 0)
-            val move1 = android.view.MotionEvent.obtain(downTime, downTime + 100L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.62f, y, 0)
-            val move2 = android.view.MotionEvent.obtain(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.38f, y, 0)
-            val up = android.view.MotionEvent.obtain(downTime, downTime + 360L, android.view.MotionEvent.ACTION_UP, xEnd, y, 0)
+            val down = fingerEvent(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, xStart, y)
+            val move1 = fingerEvent(downTime, downTime + 100L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.62f, y)
+            val move2 = fingerEvent(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.38f, y)
+            val up = fingerEvent(downTime, downTime + 360L, android.view.MotionEvent.ACTION_UP, xEnd, y)
             try {
                 assertTrue(instrumentation.uiAutomation.injectInputEvent(down, true))
                 assertTrue(instrumentation.uiAutomation.injectInputEvent(move1, true))
