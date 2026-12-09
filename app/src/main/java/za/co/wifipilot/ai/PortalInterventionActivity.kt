@@ -135,7 +135,12 @@ class PortalInterventionActivity : Activity() {
                     progress.setVisibility(android.view.View.GONE)
                     if (!connectivity.getNetworkCapabilities(network)
                             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).orFalse()) {
-                        status.text = "Complete the network's sign-in or visitor acceptance steps. Maino does not enter credentials or submit forms for you."
+                        status.text = if (url?.startsWith("https://", ignoreCase = true) == true) {
+                            "Complete the network's sign-in or visitor acceptance steps. Maino does not enter credentials or submit forms for you."
+                        } else {
+                            "CAUTION: This portal page is not using HTTPS. Avoid entering sensitive passwords unless you trust this network."
+                        }
+                        status.setTextColor(0xFFF0C477.toInt())
                     }
                 }
             }
