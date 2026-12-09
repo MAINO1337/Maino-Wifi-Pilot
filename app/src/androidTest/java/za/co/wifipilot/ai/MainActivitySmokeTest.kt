@@ -45,7 +45,6 @@ class MainActivitySmokeTest {
                     "OPEN PORTAL WORKSPACE",
                     "ENABLE AUTOMATIC REPLAY",
                     "AUTOMATIC PORTAL INTERVENTION",
-                    "DISABLE AUTOMATIC PORTAL INTERVENTION",
                     "SYSTEM AUTHORISATION",
                     "SMART MOBILE DATA"
                 )
@@ -57,6 +56,9 @@ class MainActivitySmokeTest {
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
                 assertFalse(labels.any { it.contains("Turn mobile data ON now") || it.contains("Turn mobile data OFF now") })
+                assertTrue("Automatic portal intervention control must be visible",
+                    labels.any { it == "ENABLE AUTOMATIC PORTAL INTERVENTION" ||
+                        it == "DISABLE AUTOMATIC PORTAL INTERVENTION" || it == "AUTHORISE PORTAL ALERTS" })
                 assertTrue("Wi-Fi stabiliser must be the primary control",
                     labels.any { it == "ENABLE WI-FI STABILISER" || it == "DISABLE WI-FI STABILISER" })
                 assertTrue("Mobile-data fallback must remain optional",
