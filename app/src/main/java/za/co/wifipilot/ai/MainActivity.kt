@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var compatibility: TextView
     private lateinit var systemAccess: TextView
     private lateinit var terminalOutput: TextView
+    private lateinit var dashboardStatusOutput: TextView
     private lateinit var terminalCommandInput: EditText
     private var privilegedService: IUserService? = null
     private var userServiceBinding = false
@@ -220,6 +221,21 @@ class MainActivity : Activity() {
             setTextIsSelectable(true)
         }
         terminalFrame.addView(terminalOutput)
+        terminalFrame.addView(text("SYSTEM STATE // FEATURE FLAGS", 9f, amber, true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(0, dp(7), 0, dp(4))
+        })
+        dashboardStatusOutput = text(">> system.check()\\n>> awaiting device permissions...", 9.5f, phosphor).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF020602.toInt())
+                cornerRadius = dp(3).toFloat()
+                setStroke(dp(1), 0xFF294329.toInt())
+            }
+        }
+        terminalFrame.addView(dashboardStatusOutput)
         terminalFrame.addView(text("────────────────────────────────────", 10f, 0xFF527A45.toInt()))
         terminalFrame.addView(text("LIVE OUTPUT  •  READ-ONLY STATUS  •  USER-AUTHORISED ACTIONS", 8f, muted).apply {
             setPadding(0, dp(7), 0, 0)
@@ -772,6 +788,65 @@ class MainActivity : Activity() {
         }
     }
 
+
+    /**
+     * Verified module state rendered as terminal output. Kept separate from
+     * command transcripts so a command cannot hide the actual feature flags.
+     */
+    private fun renderDashboardTerminal() {
+        if (!::dashboardStatusOutput.isInitialized || !::portalWorkflowStore.isInitialized) return
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val monitorRunning = isMonitorRunning()
+        val stabilizer = prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        val portalAutoOpen = prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        val replayEnabled = portalWorkflowStore.autoReplayEnabled
+        val savedActions = portalWorkflowStore.loadSteps().size
+        val accessibilityEnabled = try {
+            val active = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            val expected = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+            active?.split(":")?.any { it.equals(expected, ignoreCase = true) } == true
+        } catch (_: Throwable) { false }
+        val notificationAllowed = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val batteryExempt = Android14Workarounds.batteryOptimizationIgnored(this)
+        val shizukuRunning = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        val shizukuGranted = shizukuRunning && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) { false }
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val mobileData = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        val wifiState = prefs.getString("wifi_state", "WAITING_FOR_SAMPLE") ?: "WAITING_FOR_SAMPLE"
+        val linkFault = prefs.getString("wifi_link_fault", "AWAITING_DIAGNOSTICS") ?: "AWAITING_DIAGNOSTICS"
+        val prediction = prefs.getString("wifi_link_prediction", "INSUFFICIENT_DATA") ?: "INSUFFICIENT_DATA"
+        val rows = listOf(
+            ">> maino.status --live",
+            "CORE.MONITOR       = " + if (monitorRunning) "ONLINE" else "OFFLINE",
+            "WIFI.STABILISER    = " + if (stabilizer) "ENABLED" else "DISABLED",
+            "PORTAL.AUTO_OPEN   = " + if (portalAutoOpen) "ARMED" else "DISABLED",
+            "PORTAL.AUTO_REPLAY = " + when {
+                replayEnabled && savedActions > 0 -> "ENABLED [$savedActions ACTIONS]"
+                replayEnabled -> "ENABLED [NO RECORDING]"
+                savedActions > 0 -> "DISABLED [$savedActions SAVED]"
+                else -> "NOT CONFIGURED"
+            },
+            "PORTAL.ACCESS      = " + if (accessibilityEnabled) "AUTHORISED" else "NOT ENABLED",
+            "NOTIFICATIONS      = " + if (notificationAllowed) "GRANTED" else "BLOCKED",
+            "SHIZUKU.BRIDGE     = " + when {
+                bridgeBound -> "CONNECTED"
+                shizukuGranted -> "PERMISSION GRANTED"
+                shizukuRunning -> "DAEMON RUNNING / NOT AUTHORISED"
+                else -> "OFFLINE"
+            },
+            "MOBILE.DATA.BACKUP = " + if (mobileData) "ENABLED" else "OFF",
+            "BACKGROUND.MODE   = " + if (batteryExempt) "EXEMPT" else "BATTERY RESTRICTED",
+            "WIFI.STATE         = $wifiState",
+            "LINK.FAULT         = $linkFault",
+            "LINK.PREDICTION    = $prediction",
+            ">> status.refresh() = OK"
+        )
+        dashboardStatusOutput.text = rows.joinToString("\\n")
+        renderDashboardTerminal()\n    }
+
     private fun setIndicator(view: TextView, active: Boolean, label: String, detail: String) {
         view.text = (if (active) "●" else "○") + "  " + label + "  •  " + detail
         view.setTextColor(if (active) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
@@ -817,7 +892,7 @@ class MainActivity : Activity() {
                 .append(if (confirmed) policy else "PENDING / NOT CONFIRMED")
         }
         refreshTerminalDashboard()
-    }
+        renderDashboardTerminal()\n    }
 
     private fun refreshBackgroundPrivilegedAccess() {
         if (::status.isInitialized && status.text.toString().contains("active", ignoreCase = true)) {
