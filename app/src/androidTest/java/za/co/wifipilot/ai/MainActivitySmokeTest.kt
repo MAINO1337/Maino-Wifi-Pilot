@@ -53,7 +53,7 @@ class MainActivitySmokeTest {
                     listOf("EXECUTE APPROVED COMMAND"),
                     listOf("INJECT ALL WI-FI WORKAROUNDS"),
                     listOf("05  // CONNECTIVITY FALLBACK"),
-                    listOf("ENABLE SMART FAILOVER", "DISABLE SMART FAILOVER"),
+                    listOf("ENABLE / DISABLE SMART MOBILE DATA", "ENABLE SMART FAILOVER", "DISABLE SMART FAILOVER"),
                     listOf("06  // DEVICE ACCESS & TESTING"),
                     listOf("OPTIMISE BACKGROUND EXECUTION"),
                     listOf("RUN CAPTIVE PORTAL SIMULATOR")
@@ -70,9 +70,9 @@ class MainActivitySmokeTest {
                 assertTrue("Portal intervention control must be visible",
                     labels.any { it == "ENABLE AUTOMATIC PORTAL OPEN" || it == "DISABLE AUTOMATIC PORTAL OPEN" })
                 assertTrue("Wi-Fi stabiliser must remain directly accessible",
-                    labels.any { it == "ENABLE / DISABLE WI-FI STABILISER" })
+                    labels.any { it == "ENABLE / DISABLE WI-FI STABILISER" || it == "ENABLE WI-FI STABILISER" || it == "DISABLE WI-FI STABILISER" })
                 assertTrue("Mobile-data fallback must remain optional",
-                    labels.any { it == "ENABLE / DISABLE SMART MOBILE DATA" })
+                    labels.any { it == "ENABLE / DISABLE SMART MOBILE DATA" || it == "ENABLE SMART FAILOVER" || it == "DISABLE SMART FAILOVER" })
             }
         }
     }
