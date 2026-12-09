@@ -192,6 +192,8 @@ class PortalRecorderEmulatorTest {
             assertTrue("Recorder did not persist portal interactions", saved.size >= 6)
             assertTrue("Recorder did not preserve the swipe as a gesture action", saved.any { it.actionType == "SWIPE" })
             assertTrue("Recorder did not preserve the checkbox state", saved.any { it.actionType == "TOGGLE" && it.isChecked == true })
+            assertTrue("Recorder did not enrich normal taps with button labels", saved.any { it.text.contains("CONTINUE", ignoreCase = true) })
+            assertTrue("Recorder did not capture the visitor option label", saved.any { it.text.contains("just visiting", ignoreCase = true) })
         }
         context.sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(context.packageName))
     }
