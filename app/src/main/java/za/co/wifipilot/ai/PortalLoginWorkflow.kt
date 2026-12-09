@@ -16,7 +16,17 @@ internal data class PortalClickStep(
     val screenWidthPx: Int = -1,
     val screenHeightPx: Int = -1,
     val displayRotation: Int = -1,
-    val coordinateSource: String = "bounds"
+    val coordinateSource: String = "bounds",
+    val actionType: String = "CLICK",
+    val durationMs: Long = 0L,
+    val path: List<PortalGesturePoint> = emptyList(),
+    val isChecked: Boolean? = null
+)
+
+internal data class PortalGesturePoint(
+    val xNorm: Float,
+    val yNorm: Float,
+    val timeMs: Long
 )
 
 internal object PortalWorkflowCodec {
@@ -36,7 +46,11 @@ internal object PortalWorkflowCodec {
             step.screenWidthPx.toString(),
             step.screenHeightPx.toString(),
             step.displayRotation.toString(),
-            step.coordinateSource
+            step.coordinateSource,
+            step.actionType,
+            step.durationMs.toString(),
+            encodeField(step.path.joinToString(";") { `${it.xNorm},${it.yNorm},${it.timeMs}` }),
+            when (step.isChecked) { true -> "1"; false -> "0"; null -> "" }
         ).joinToString("|")
     }
 
@@ -46,8 +60,8 @@ internal object PortalWorkflowCodec {
         .mapNotNull { line ->
             // A positive limit preserves trailing empty selector fields in legacy rows
             // such as "0|||" and in newly encoded rows with empty metadata.
-            val fields = line.split("|", ignoreCase = false, limit = 12)
-            if (fields.size !in setOf(4, 5, 6, 12)) return@mapNotNull null
+            val fields = line.split("|", ignoreCase = false, limit = 16)
+            if (fields.size !in setOf(4, 5, 6, 12, 16)) return@mapNotNull null
             val delay = fields[0].toLongOrNull() ?: return@mapNotNull null
             if (delay < 0L) return@mapNotNull null
             try {
@@ -63,12 +77,31 @@ internal object PortalWorkflowCodec {
                     screenWidthPx = fields.getOrNull(8)?.toIntOrNull() ?: -1,
                     screenHeightPx = fields.getOrNull(9)?.toIntOrNull() ?: -1,
                     displayRotation = fields.getOrNull(10)?.toIntOrNull() ?: -1,
-                    coordinateSource = fields.getOrNull(11) ?: "bounds"
+                    coordinateSource = fields.getOrNull(11) ?: "bounds",
+                    actionType = fields.getOrNull(12) ?: "CLICK",
+                    durationMs = fields.getOrNull(13)?.toLongOrNull()?.coerceIn(0L, 60_000L) ?: 0L,
+                    path = decodePath(fields.getOrNull(14).orEmpty()),
+                    isChecked = when (fields.getOrNull(15)) { "1" -> true; "0" -> false; else -> null }
                 )
             } catch (_: IllegalArgumentException) {
                 null
             }
         }.toList()
+
+    private fun decodePath(value: String): List<PortalGesturePoint> {
+        if (value.isBlank()) return emptyList()
+        return try {
+            decodeField(value).split(";").take(250).mapNotNull { token ->
+                val parts = token.split(",")
+                if (parts.size != 3) return@mapNotNull null
+                val x = parts[0].toFloatOrNull() ?: return@mapNotNull null
+                val y = parts[1].toFloatOrNull() ?: return@mapNotNull null
+                val t = parts[2].toLongOrNull() ?: return@mapNotNull null
+                if (x !in 0f..1f || y !in 0f..1f || t < 0L) null
+                else PortalGesturePoint(x, y, t.coerceAtMost(60_000L))
+            }
+        } catch (_: IllegalArgumentException) { emptyList() }
+    }
 
     private fun encodeField(value: String): String =
         encoder.encodeToString(value.toByteArray(Charsets.UTF_8))
