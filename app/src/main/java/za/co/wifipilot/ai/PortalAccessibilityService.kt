@@ -743,7 +743,7 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         recorderCount?.text = "Captured interactions: ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS}"
         recorderDiagnostics?.text = if (store.recordingActive) {
-            "Events $diagnosticEvents • clicks $diagnosticClicks • sources $diagnosticSources • taps $diagnosticPhysicalTaps • paired $diagnosticPairedTaps • fallback $diagnosticTapFallbacks • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\nLast tap: $diagnosticLastTap • $diagnosticLastEvent • $diagnosticLastPackage • $diagnosticLastSourceClass • bound ${recordingPackage?.substringAfterLast('.') ?: "none"}\nTap decision: $diagnosticLastTapDecision"
+            "Events $diagnosticEvents • UI clicks $diagnosticClicks • actions ${recordedSteps.size} / ${PortalWorkflowCodec.MAX_STEPS} • Wi-Fi profile ${if (store.isCurrentWifiProfile(this)) "OK" else "NO"}\\nTarget app: ${recordingPackage?.substringAfterLast('.') ?: "waiting"} • last event: $diagnosticLastEvent\\nLast capture: $diagnosticLastTapDecision"
         } else "Diagnostics start when you tap Start Recording."
         startButton?.visibility = if (store.recordingActive) View.GONE else View.VISIBLE
         pauseButton?.visibility = if (store.recordingActive) View.VISIBLE else View.GONE
