@@ -279,46 +279,6 @@ class MainActivity : Activity() {
         root.addView(telemetry)
         addGap(root, 18)
 
-        section(root, "03", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
-        val connectivity = panel()
-        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
-        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
-            setPadding(0, dp(7), 0, dp(12))
-        })
-        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
-        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
-        root.addView(connectivity)
-        addGap(root, 18)
-
-        section(root, "02", "System authorisation", "Shizuku bridge for supported privileged operations")
-        val access = panel()
-        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
-        access.addView(systemAccess)
-        addGap(access, 12)
-        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
-        root.addView(access)
-        addGap(root, 18)
-
-        section(root, "03", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
-        val connectivity = panel()
-        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
-        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
-            setPadding(0, dp(7), 0, dp(12))
-        })
-        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
-        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
-        root.addView(connectivity)
-        addGap(root, 18)
-
-        section(root, "02", "System authorisation", "Shizuku bridge for supported privileged operations")
-        val access = panel()
-        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
-        access.addView(systemAccess)
-        addGap(access, 12)
-        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
-        root.addView(access)
-        addGap(root, 18)
-
         section(root, "01", "Captive portal automation", "Capture a workflow once • replay on the same Wi-Fi")
         val portalCard = panel()
         portalCard.addView(text("PORTAL WORKSPACE", 11f, cyan, true))
@@ -338,6 +298,26 @@ class MainActivity : Activity() {
         ) { togglePortalAutoReplay() }
         addAction(portalCard, portalReplayToggleButton!!, 0)
         root.addView(portalCard)
+        addGap(root, 18)
+
+        section(root, "02", "System authorisation", "Shizuku bridge for supported privileged operations")
+        val access = panel()
+        systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
+        access.addView(systemAccess)
+        addGap(access, 12)
+        addAction(access, action("AUTHORISE SYSTEM ACCESS") { showShizukuSetup() })
+        root.addView(access)
+        addGap(root, 18)
+
+        section(root, "03", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
+        val connectivity = panel()
+        connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
+        connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        smartMobileDataToggle = action("ENABLE SMART FAILOVER") { toggleSmartMobileData() }
+        connectivity.addView(smartMobileDataToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
+        root.addView(connectivity)
         addGap(root, 18)
 
         section(root, "04", "Diagnostics & device readiness", "Only required maintenance controls")
