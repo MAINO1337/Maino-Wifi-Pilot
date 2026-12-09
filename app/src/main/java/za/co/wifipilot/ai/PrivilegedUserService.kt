@@ -107,9 +107,18 @@ class PrivilegedUserService : IUserService.Stub() {
             return "PREFLIGHT=NOT_CONFIRMED\nWi-Fi status: $before\nNo radio changes were made."
         }
         val radio = recoverWifiConnection()
+        val finalWifi = runCommand("/system/bin/cmd", "wifi", "status")
+        if (!WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(radio, finalWifi)) {
+            return buildString {
+                appendLine("1. PRIVILEGE UID: $uid")
+                appendLine("2. INITIAL WIFI STATE: $before")
+                appendLine("3. RADIO RECOVERY: $radio")
+                appendLine("4. FINAL WIFI READ-BACK: $finalWifi")
+                append("5. FOLLOW-UP SCAN: SKIPPED — radio recovery was not verified.")
+            }
+        }
         val scanStart = runCommand("/system/bin/cmd", "wifi", "start-scan")
         val scanAccepted = WifiRadioCommandVerifier.commandAccepted(scanStart)
-        val finalWifi = runCommand("/system/bin/cmd", "wifi", "status")
         val serviceState = runCommand("/system/bin/dumpsys", "wifi").take(3_000)
         return buildString {
             appendLine("1. PRIVILEGE UID: $uid")
