@@ -24,6 +24,22 @@ class WifiRadioCommandVerifierTest {
     @Test fun nonzeroExitIsNotAccepted() {
         assertFalse(WifiRadioCommandVerifier.commandAccepted("exit=1 unsupported command"))
     }
+    @Test fun postRecoveryScanRequiresVerifiedCycleAndEnabledReadback() {
+        assertTrue(WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(
+            "wifi_radio_cycle=VERIFIED", "Wifi is enabled"))
+    }
+    @Test fun postRecoveryScanStopsAfterUnverifiedCycle() {
+        assertFalse(WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(
+            "wifi_radio_cycle=NOT_CONFIRMED", "Wifi is enabled"))
+    }
+    @Test fun postRecoveryScanStopsWhenWifiIsNotEnabled() {
+        assertFalse(WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(
+            "wifi_radio_cycle=VERIFIED", "Wifi is disabled"))
+    }
+    @Test fun postRecoveryScanStopsOnUnknownWifiState() {
+        assertFalse(WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(
+            "wifi_radio_cycle=VERIFIED", "status unavailable"))
+    }
     @Test fun verifiedCycleRequiresBothReadbacks() {
         assertTrue(WifiRadioCommandVerifier.isCycleVerified("", "Wifi is disabled", "", "Wifi is enabled"))
     }
