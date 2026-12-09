@@ -792,7 +792,6 @@ class MainActivity : Activity() {
             append("----------------------------------------\n")
             append("> ").append(terminalEventLine.take(900)).append(if (terminalCursorVisible) "█" else " ")
         }
-        }
     }
 
 
