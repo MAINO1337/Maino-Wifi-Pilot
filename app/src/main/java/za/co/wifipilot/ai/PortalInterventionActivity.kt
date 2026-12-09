@@ -128,11 +128,11 @@ class PortalInterventionActivity : Activity() {
                     return scheme != "http" && scheme != "https"
                 }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    progress.setVisibility(android.view.View.VISIBLE)
+                    this@PortalInterventionActivity.progress.visibility = android.view.View.VISIBLE
                     status.text = "Loading the Wi-Fi sign-in page…"
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    progress.setVisibility(android.view.View.GONE)
+                    this@PortalInterventionActivity.progress.visibility = android.view.View.GONE
                     if (!connectivity.getNetworkCapabilities(network)
                             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).orFalse()) {
                         status.text = if (url?.startsWith("https://", ignoreCase = true) == true) {
