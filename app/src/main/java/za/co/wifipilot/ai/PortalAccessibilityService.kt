@@ -712,9 +712,6 @@ class PortalAccessibilityService : AccessibilityService() {
             gesture.points.drop(1).forEach { point ->
                 path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
             }
-            if (gesture.points.size == 1) {
-                path.lineTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
-            }
             val duration = gesture.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
             val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
             val dispatched = dispatchGesture(
@@ -884,9 +881,6 @@ class PortalAccessibilityService : AccessibilityService() {
         path.moveTo(first.first * metrics.widthPixels, first.second * metrics.heightPixels)
         adjustedPoints.drop(1).forEach { point ->
             path.lineTo(point.first * metrics.widthPixels, point.second * metrics.heightPixels)
-        }
-        if (adjustedPoints.size == 1) {
-            path.lineTo(first.first * metrics.widthPixels, first.second * metrics.heightPixels)
         }
         val duration = step.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
         return dispatchGesture(
