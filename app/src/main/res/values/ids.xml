@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="portal_terms_scroll" type="id" />
+    <item name="portal_remember_device" type="id" />
+</resources>
