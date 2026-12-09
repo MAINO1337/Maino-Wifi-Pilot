@@ -228,6 +228,16 @@ class NetworkWatchService : Service() {
                 // NetworkCapabilities remains the source of truth in that case.
             } finally {
                 portalProbeInFlight.remove(network)
+                // Keep checking unvalidated Wi-Fi even when the optional Wi-Fi
+                // stabiliser/keep-alive feature is disabled. Stop automatically
+                // when Android validates the link or a portal is identified.
+                if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    mainHandler.postDelayed({
+                        if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                            probeForCaptivePortal(network)
+                        }
+                    }, PORTAL_DETECTION_RETRY_MS)
+                }
             }
         }
     }
@@ -984,6 +994,7 @@ class NetworkWatchService : Service() {
         const val PORTAL_INTERVENTION_NOTIFICATION_ID = 75
         private const val PORTAL_INTERVENTION_REQUEST_CODE = 7501
         private const val PORTAL_INTERVENTION_COOLDOWN_MS = 120_000L
+        private const val PORTAL_DETECTION_RETRY_MS = 20_000L
         private const val PORTAL_TRIGGER_URL = "http://neverssl.com/"
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
