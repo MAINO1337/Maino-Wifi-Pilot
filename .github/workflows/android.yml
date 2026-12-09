@@ -49,8 +49,8 @@ jobs:
   emulator-smoke:
     name: Android 15 emulator smoke test
     runs-on: ubuntu-latest
-    needs: [unit-tests, build]
-    if: always() && needs.unit-tests.result == 'success' && needs.build.result == 'success'
+    needs: [unit-tests]
+    if: needs.unit-tests.result == 'success'
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
@@ -104,11 +104,9 @@ jobs:
 
   build:
     name: Build and publish debug APK
-    # APK delivery must not be blocked by an unrelated unit-test failure.
-    # Keep test results visible as a separate required job; always attempt the build.
-    if: always()
+    # Only create a distributable APK after unit tests and emulator validation pass.
     runs-on: ubuntu-latest
-    needs: [unit-tests]
+    needs: [unit-tests, emulator-smoke]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
