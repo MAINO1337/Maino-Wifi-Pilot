@@ -92,7 +92,7 @@ internal object PortalWorkflowCodec {
     private fun decodePath(value: String): List<PortalGesturePoint> {
         if (value.isBlank()) return emptyList()
         return try {
-            decodeField(value).split(";").take(250).mapNotNull { token ->
+            decodeField(value).split(";").take(500).mapNotNull { token ->
                 val parts = token.split(",")
                 if (parts.size !in 3..4) return@mapNotNull null
                 val x = parts[0].toFloatOrNull() ?: return@mapNotNull null
