@@ -46,6 +46,8 @@ class MainActivity : Activity() {
     private lateinit var linkIntelligenceIndicator: TextView
     private lateinit var portalWorkflowStatus: TextView
     private var portalReplayToggleButton: Button? = null
+    private var portalInterventionToggleButton: Button? = null
+    private var pendingPortalInterventionPermission = false
     private var monitorToggleButton: Button? = null
     private val statusHandler = Handler(Looper.getMainLooper())
     private val statusRefreshRunnable = object : Runnable {
@@ -294,6 +296,20 @@ class MainActivity : Activity() {
             if (portalWorkflowStore.autoReplayEnabled) "DISABLE AUTOMATIC REPLAY" else "ENABLE AUTOMATIC REPLAY"
         ) { togglePortalAutoReplay() }
         addAction(portalCard, portalReplayToggleButton!!, 0)
+        portalCard.addView(text(
+            "AUTOMATIC PORTAL INTERVENTION",
+            10f, cyan, true
+        ).apply { setPadding(0, dp(14), 0, dp(5)) })
+        portalCard.addView(text(
+            "Detects expired Wi-Fi sign-in sessions even with no recording. Maino attempts to open the sign-in page and always provides a prominent notification fallback when Android blocks background launches.",
+            12f, muted
+        ).apply { setPadding(0, dp(3), 0, dp(10)) })
+        portalInterventionToggleButton = action(
+            if (getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+                    .getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true))
+                "DISABLE AUTOMATIC PORTAL INTERVENTION" else "ENABLE AUTOMATIC PORTAL INTERVENTION"
+        ) { togglePortalIntervention() }
+        addAction(portalCard, portalInterventionToggleButton!!, 0)
         root.addView(portalCard)
         addGap(root, 18)
 
@@ -482,6 +498,37 @@ class MainActivity : Activity() {
             else "No button steps were captured. Enable Accessibility and record while the portal page is visible.",
             Toast.LENGTH_LONG
         ).show()
+    }
+
+    private fun togglePortalIntervention() {
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val enabled = !prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        prefs.edit().putBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, enabled).apply()
+        if (enabled) {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                pendingPortalInterventionPermission = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+                refreshFeatureIndicators()
+                return
+            }
+            if (!isMonitorRunning()) startMonitor()
+            else startService(Intent(this, NetworkWatchService::class.java)
+                .setAction(NetworkWatchService.ACTION_PORTAL_INTERVENTION_CHANGED))
+            Toast.makeText(this,
+                "Automatic portal intervention enabled. Keep Smart Stay Alive running for background detection.",
+                Toast.LENGTH_LONG).show()
+        } else {
+            pendingPortalInterventionPermission = false
+            getSystemService(android.app.NotificationManager::class.java)
+                .cancel(NetworkWatchService.PORTAL_INTERVENTION_NOTIFICATION_ID)
+            if (isMonitorRunning()) {
+                startService(Intent(this, NetworkWatchService::class.java)
+                    .setAction(NetworkWatchService.ACTION_PORTAL_INTERVENTION_CHANGED))
+            }
+            Toast.makeText(this, "Automatic portal intervention disabled.", Toast.LENGTH_LONG).show()
+        }
+        refreshFeatureIndicators()
     }
 
     private fun togglePortalAutoReplay() {
@@ -900,6 +947,10 @@ class MainActivity : Activity() {
             }
             pendingSmartMobileDataPermission = false
             startMonitor()
+            if (pendingPortalInterventionPermission) {
+                pendingPortalInterventionPermission = false
+                if (!isMonitorRunning()) startMonitor()
+            }
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
             pendingWifiStabilizerPermission = false
             val smartFeatureWasWaiting = pendingSmartMobileDataPermission ||
