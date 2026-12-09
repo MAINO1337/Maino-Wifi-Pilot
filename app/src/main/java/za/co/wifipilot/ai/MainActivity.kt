@@ -279,7 +279,7 @@ class MainActivity : Activity() {
         root.addView(telemetry)
         addGap(root, 18)
 
-        section(root, "01", "Captive portal automation", "Capture a workflow once • replay on the same Wi-Fi")
+        section(root, "02", "Captive portal automation", "Capture a workflow once • replay on the same Wi-Fi")
         val portalCard = panel()
         portalCard.addView(text("PORTAL WORKSPACE", 11f, cyan, true))
         portalWorkflowStatus = text("○  CHECKING RECORDER STATUS", 11f, green, true).apply {
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
         root.addView(portalCard)
         addGap(root, 18)
 
-        section(root, "02", "System authorisation", "Shizuku bridge for supported privileged operations")
+        section(root, "03", "System authorisation", "Shizuku bridge for supported privileged operations")
         val access = panel()
         systemAccess = text("SYSTEM BRIDGE\\nChecking Shizuku status…", 11f, muted)
         access.addView(systemAccess)
@@ -309,7 +309,7 @@ class MainActivity : Activity() {
         root.addView(access)
         addGap(root, 18)
 
-        section(root, "03", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
+        section(root, "04", "Optional mobile-data fallback", "Secondary feature • off until you explicitly enable it")
         val connectivity = panel()
         connectivity.addView(text("SMART MOBILE DATA", 11f, cyan, true))
         connectivity.addView(text("Automatically uses cellular data only when Wi-Fi internet is unavailable.", 12f, muted).apply {
@@ -320,7 +320,7 @@ class MainActivity : Activity() {
         root.addView(connectivity)
         addGap(root, 18)
 
-        section(root, "04", "Diagnostics & device readiness", "Only required maintenance controls")
+        section(root, "05", "Diagnostics & device readiness", "Only required maintenance controls")
         val diagnostics = panel()
         compatibility = text("DEVICE READINESS\\nChecking background restrictions…", 12f, muted)
         diagnostics.addView(compatibility)
@@ -508,7 +508,7 @@ class MainActivity : Activity() {
             manager.getRunningServices(100).any { it.service.className == NetworkWatchService::class.java.name }
         } catch (_: Exception) { status.text.toString().contains("Smart Stay Alive active") }
         setIndicator(monitorIndicator, monitorRunning, "Smart Stay Alive", if (monitorRunning) "monitoring in background" else "stopped")
-        monitorToggleButton?.text = if (monitorRunning) "SHUT DOWN MONITOR" else "INITIALISE MONITOR"
+        monitorToggleButton?.text = if (monitorRunning) "STOP NETWORK MONITOR" else "START NETWORK MONITOR"
         val smartDataEnabled = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
             .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
         smartMobileDataToggle.text = if (smartDataEnabled) "DISABLE SMART FAILOVER" else "ENABLE SMART FAILOVER"
