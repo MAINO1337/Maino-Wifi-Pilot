@@ -914,7 +914,7 @@ class MainActivity : Activity() {
         terminalOutput.text = "RUNNING\n$command"
         Thread({
             val result = try { service.runTerminalCommand(command) }
-            catch (t: Throwable) { "FAILED: \${t.javaClass.simpleName}: \${t.message}" }
+            catch (t: Throwable) { "FAILED: ${t.javaClass.simpleName}: ${t.message}" }
             runOnUiThread {
                 if (!isFinishing) terminalOutput.text = "COMMAND: $command\n\n$result"
             }
@@ -931,7 +931,7 @@ class MainActivity : Activity() {
         terminalOutput.text = "RUNNING WORKAROUND SEQUENCE\nDo not toggle Wi-Fi manually while this is running."
         Thread({
             val result = try { service.injectWifiWorkarounds() }
-            catch (t: Throwable) { "FAILED: \${t.javaClass.simpleName}: \${t.message}" }
+            catch (t: Throwable) { "FAILED: ${t.javaClass.simpleName}: ${t.message}" }
             runOnUiThread {
                 if (!isFinishing) terminalOutput.text = "WORKAROUND INJECTION REPORT\n\n$result"
             }
