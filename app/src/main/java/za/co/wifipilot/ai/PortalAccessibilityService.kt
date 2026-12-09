@@ -699,36 +699,56 @@ class PortalAccessibilityService : AccessibilityService() {
 
     private fun forwardCapturedGesture(gesture: CapturedPortalGesture) {
         val layer = gestureCaptureOverlay ?: return
-        if (gesture.points.isEmpty()) {
-            layer.setPassThrough(false)
-            return
-        }
+        if (gesture.points.isEmpty()) return
         layer.setPassThrough(true)
-        handler.postDelayed({
-            val metrics = resources.displayMetrics
-            val path = Path()
-            val first = gesture.points.first()
-            path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
-            gesture.points.drop(1).forEach { point ->
-                path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
-            }
-            val duration = gesture.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
-            val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
-            val dispatched = dispatchGesture(
+        handler.postDelayed({ dispatchCapturedGesture(gesture, layer, retryCount = 0) }, 90L)
+    }
+
+    private fun dispatchCapturedGesture(
+        gesture: CapturedPortalGesture,
+        layer: PortalGestureCaptureOverlay,
+        retryCount: Int
+    ) {
+        val metrics = resources.displayMetrics
+        val path = Path()
+        val first = gesture.points.first()
+        path.moveTo(first.xNorm * metrics.widthPixels, first.yNorm * metrics.heightPixels)
+        gesture.points.drop(1).forEach { point ->
+            path.lineTo(point.xNorm * metrics.widthPixels, point.yNorm * metrics.heightPixels)
+        }
+        val duration = gesture.durationMs.coerceIn(40L, GestureDescription.getMaxGestureDuration())
+        val stroke = GestureDescription.StrokeDescription(path, 0L, duration)
+        val swallowedBefore = layer.swallowedInjectedTouches
+        val dispatched = try {
+            dispatchGesture(
                 GestureDescription.Builder().addStroke(stroke).build(),
                 object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(description: GestureDescription?) {
-                        if (gestureCaptureOverlay === layer) layer.setPassThrough(false)
+                    private fun finishForwarding() {
+                        if (gestureCaptureOverlay !== layer) return
+                        val wasSwallowed = layer.swallowedInjectedTouches != swallowedBefore
+                        if (wasSwallowed && retryCount == 0) {
+                            // Match Quick Replay's proven retry pattern: the overlay may need
+                            // another frame to apply FLAG_NOT_TOUCHABLE before injection.
+                            handler.postDelayed({ dispatchCapturedGesture(gesture, layer, retryCount = 1) }, 90L)
+                        } else {
+                            if (wasSwallowed) {
+                                notifyStatus("Android intercepted a forwarded portal gesture. Try recording that action again.")
+                            }
+                            layer.setPassThrough(false)
+                        }
                     }
-                    override fun onCancelled(description: GestureDescription?) {
-                        if (gestureCaptureOverlay === layer) layer.setPassThrough(false)
-                    }
+                    override fun onCompleted(description: GestureDescription?) = finishForwarding()
+                    override fun onCancelled(description: GestureDescription?) = finishForwarding()
                 },
                 handler
             )
-            if (!dispatched && gestureCaptureOverlay === layer) layer.setPassThrough(false)
-        }, 90L)
+        } catch (error: Throwable) {
+            notifyStatus("Android blocked gesture forwarding: ${error.message ?: "accessibility gesture unavailable"}.")
+            false
+        }
+        if (!dispatched && gestureCaptureOverlay === layer) layer.setPassThrough(false)
     }
+
     private fun updateRecorderOverlay() {
         if (recorderOverlay == null || !::store.isInitialized) return
         val ssid = store.profileSsid ?: "Selected Wi-Fi"
