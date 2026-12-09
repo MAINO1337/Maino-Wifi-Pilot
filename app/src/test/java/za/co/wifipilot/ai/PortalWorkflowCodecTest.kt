@@ -50,6 +50,23 @@ class PortalWorkflowCodecTest {
         assertEquals(steps, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(steps)))
     }
 
+    @Test fun roundTripsMultiPointerGesturePaths() {
+        val step = PortalClickStep(
+            delayMs = 90L, viewId = "", text = "MULTI TOUCH", className = "Gesture",
+            xNorm = 0.2f, yNorm = 0.3f, coordinateSource = "gesture",
+            actionType = "MULTI_TOUCH", durationMs = 420L,
+            path = listOf(
+                PortalGesturePoint(0.2f, 0.3f, 0L, 0),
+                PortalGesturePoint(0.8f, 0.3f, 0L, 1),
+                PortalGesturePoint(0.25f, 0.3f, 210L, 0),
+                PortalGesturePoint(0.75f, 0.3f, 210L, 1),
+                PortalGesturePoint(0.3f, 0.3f, 420L, 0),
+                PortalGesturePoint(0.7f, 0.3f, 420L, 1)
+            )
+        )
+        assertEquals(step, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(listOf(step))).single())
+    }
+
     @Test fun readsLegacyFourAndSixFieldWorkflows() {
         val legacyFour = "0|||"
         val legacySix = "0||||0.25|0.75"
@@ -67,9 +84,9 @@ class PortalWorkflowCodecTest {
         assertEquals(30_000L, decoded.single().delayMs)
     }
 
-    @Test fun capsWorkflowAtTwelveSteps() {
-        val steps = (1..20).map { PortalClickStep(it.toLong(), "", "Step $it", "Button") }
-        assertEquals(12, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(steps)).size)
+    @Test fun capsWorkflowAtSixtySteps() {
+        val steps = (1..80).map { PortalClickStep(it.toLong(), "", "Step $it", "Button") }
+        assertEquals(60, PortalWorkflowCodec.decode(PortalWorkflowCodec.encode(steps)).size)
     }
 
     @Test fun ignoresMalformedRows() {
