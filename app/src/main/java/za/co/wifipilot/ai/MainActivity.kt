@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var wifiStabilizerStatus: TextView
     private var pendingWifiStabilizerPermission = false
     private var pendingSmartMobileDataPermission = false
+    private var terminalEventLine = "BOOT COMPLETE // awaiting live telemetry"
     private lateinit var portalWorkflowStore: PortalWorkflowStore
     private lateinit var monitorIndicator: TextView
     private lateinit var accessibilityIndicator: TextView
@@ -561,6 +562,9 @@ class MainActivity : Activity() {
             .getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
         smartMobileDataToggle.text = if (smartDataEnabled) "DISABLE SMART FAILOVER" else "ENABLE SMART FAILOVER"
         portalReplayToggleButton?.text = if (portalWorkflowStore.autoReplayEnabled) "DISABLE AUTOMATIC REPLAY" else "ENABLE AUTOMATIC REPLAY"
+        val portalAutoOpen = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+            .getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        portalInterventionToggleButton?.text = if (portalAutoOpen) "DISABLE AUTOMATIC PORTAL OPEN" else "ENABLE AUTOMATIC PORTAL OPEN"
         val enabled = try { Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) } catch (_: Exception) { null }
         val serviceName = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
         val accessibilityOn = enabled?.split(":")?.any { it.equals(serviceName, true) } == true
@@ -700,6 +704,69 @@ class MainActivity : Activity() {
             if (dataControllerActive && binderReady && permissionGranted) 0xFF16834A.toInt()
             else 0xFF9A6500.toInt()
         )
+        refreshTerminalDashboard()
+    }
+
+    private fun refreshTerminalDashboard() {
+        if (!::terminalOutput.isInitialized || !::portalWorkflowStore.isInitialized) return
+        val prefs = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+        val monitor = isMonitorRunning()
+        val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
+        val rssi = prefs.getInt("wifi_rssi_dbm", -127)
+        val signal = if (rssi in -100..-1) "$rssi dBm" else "not sampled"
+        val stabilizer = prefs.getBoolean(NetworkWatchService.PREF_WIFI_STABILIZER_ENABLED, false)
+        val portalOpen = prefs.getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        val accessibility = try {
+            val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            val component = ComponentName(this, PortalAccessibilityService::class.java).flattenToString()
+            enabled?.split(":")?.any { it.equals(component, true) } == true
+        } catch (_: Throwable) { false }
+        val savedSteps = portalWorkflowStore.loadSteps().size
+        val replay = portalWorkflowStore.autoReplayEnabled && savedSteps > 0
+        val recorder = when {
+            portalWorkflowStore.recordingArmed -> "ARMED"
+            savedSteps > 0 -> "$savedSteps ACTIONS SAVED"
+            else -> "NOT CONFIGURED"
+        }
+        val battery = Android14Workarounds.batteryOptimizationIgnored(this)
+        val shizukuInstalled = try {
+            packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+            true
+        } catch (_: Throwable) { false }
+        val shizukuRunning = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
+        val shizukuGranted = shizukuRunning && try {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) { false }
+        val bridgeBound = prefs.getBoolean("user_service_bound", false)
+        val prediction = prefs.getString("wifi_link_prediction", "INSUFFICIENT_DATA") ?: "INSUFFICIENT_DATA"
+        val fault = prefs.getString("wifi_link_fault", "WAITING_FOR_LINK_PROPERTIES")
+            ?: "WAITING_FOR_LINK_PROPERTIES"
+        val recovery = prefs.getString("recovery_action", "OBSERVE") ?: "OBSERVE"
+        val mobileData = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
+        val lastProbe = prefs.getString("wifi_keepalive_result", "WAITING") ?: "WAITING"
+        terminalOutput.text = buildString {
+            append("MAINO // NETWORK CONTROL KERNEL v1.x\n")
+            append("========================================\n")
+            append("SYS.MONITOR      : ").append(if (monitor) "ACTIVE" else "STOPPED").append("\n")
+            append("WIFI.LINK        : ").append(wifiState).append("  /  RSSI ").append(signal).append("\n")
+            append("WIFI.STABILISER  : ").append(if (stabilizer) "ENABLED" else "DISABLED")
+                .append("  /  PROBE ").append(lastProbe).append("\n")
+            append("PORTAL.AUTO-OPEN : ").append(if (portalOpen) "ENABLED" else "DISABLED").append("\n")
+            append("PORTAL.ACCESS    : ").append(if (accessibility) "AUTHORISED" else "NOT ENABLED").append("\n")
+            append("PORTAL.RECORDER  : ").append(recorder).append("\n")
+            append("PORTAL.REPLAY    : ").append(if (replay) "ARMED" else "OFF").append("\n")
+            append("SHIZUKU.APP      : ").append(if (shizukuInstalled) "DETECTED" else "NOT INSTALLED").append("\n")
+            append("SHIZUKU.DAEMON   : ").append(if (shizukuRunning) "RUNNING" else "OFFLINE").append("\n")
+            append("SHIZUKU.ACCESS   : ").append(if (shizukuGranted) "GRANTED" else "NOT GRANTED").append("\n")
+            append("USER.SERVICE     : ").append(if (bridgeBound) "CONNECTED" else "NOT CONNECTED").append("\n")
+            append("BACKGROUND      : ").append(if (battery) "EXEMPTION ACTIVE" else "RESTRICTIONS PRESENT").append("\n")
+            append("LINK.PREDICTION  : ").append(prediction.replace('_', ' ')).append("\n")
+            append("FAULT.DIAGNOSIS  : ").append(fault.replace('_', ' ')).append("\n")
+            append("RECOVERY.POLICY  : ").append(recovery.replace('_', ' ')).append("\n")
+            append("MOBILE.DATA      : ").append(if (mobileData) "ENABLED" else "DISABLED").append("\n")
+            append("----------------------------------------\n")
+            append("> ").append(terminalEventLine.take(900)).append("_")
+        }
     }
 
     private fun setIndicator(view: TextView, active: Boolean, label: String, detail: String) {
@@ -746,6 +813,7 @@ class MainActivity : Activity() {
             append(if (confirmed) "✓" else "◷").append(" Mobile-data switch read-back: ")
                 .append(if (confirmed) policy else "PENDING / NOT CONFIRMED")
         }
+        refreshTerminalDashboard()
     }
 
     private fun refreshBackgroundPrivilegedAccess() {
@@ -848,16 +916,21 @@ class MainActivity : Activity() {
     private fun executeTerminalCommand(command: String) {
         val service = privilegedService
         if (service == null) {
-            terminalOutput.text = "WAITING FOR SHIZUKU\nConnect Shizuku and grant Maino permission first."
+            terminalEventLine = "COMMAND BLOCKED // Shizuku is not connected; requesting authorisation."
+            refreshTerminalDashboard()
             bindPrivilegedService()
             return
         }
-        terminalOutput.text = "RUNNING\n$command"
+        terminalEventLine = "EXECUTING: $command"
+        refreshTerminalDashboard()
         Thread({
             val result = try { service.runTerminalCommand(command) }
             catch (t: Throwable) { "FAILED: ${t.javaClass.simpleName}: ${t.message}" }
             runOnUiThread {
-                if (!isFinishing) terminalOutput.text = "COMMAND: $command\n\n$result"
+                if (!isFinishing) {
+                    terminalEventLine = "COMMAND: $command\n$result"
+                    refreshTerminalDashboard()
+                }
             }
         }, "MainoTerminalCommand").start()
     }
@@ -865,16 +938,21 @@ class MainActivity : Activity() {
     private fun executeWorkaroundInjection() {
         val service = privilegedService
         if (service == null) {
-            terminalOutput.text = "WAITING FOR SHIZUKU\nConnect Shizuku and grant Maino permission first."
+            terminalEventLine = "WORKAROUND SEQUENCE BLOCKED // Shizuku is not connected."
+            refreshTerminalDashboard()
             bindPrivilegedService()
             return
         }
-        terminalOutput.text = "RUNNING WORKAROUND SEQUENCE\nDo not toggle Wi-Fi manually while this is running."
+        terminalEventLine = "WORKAROUND SEQUENCE RUNNING // Wi-Fi may briefly disconnect."
+        refreshTerminalDashboard()
         Thread({
             val result = try { service.injectWifiWorkarounds() }
             catch (t: Throwable) { "FAILED: ${t.javaClass.simpleName}: ${t.message}" }
             runOnUiThread {
-                if (!isFinishing) terminalOutput.text = "WORKAROUND INJECTION REPORT\n\n$result"
+                if (!isFinishing) {
+                    terminalEventLine = "WORKAROUND INJECTION REPORT\n$result"
+                    refreshTerminalDashboard()
+                }
             }
         }, "MainoWorkaroundInjection").start()
     }
