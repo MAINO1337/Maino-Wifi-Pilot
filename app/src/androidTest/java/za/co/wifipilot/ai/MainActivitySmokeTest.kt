@@ -41,16 +41,17 @@ class MainActivitySmokeTest {
                     "WI-FI LINK GUARD",
                     "ENABLE WI-FI STABILISER",
                     "SYSTEM TELEMETRY",
-                    "SMART MOBILE DATA",
+                    "PORTAL WORKSPACE",
+                    "OPEN PORTAL WORKSPACE",
+                    "RUN PORTAL SIMULATOR",
+                    "ENABLE AUTOMATIC REPLAY",
                     "SYSTEM AUTHORISATION",
-                    "PORTAL WORKFLOW",
-                    "OPEN PORTAL RECORDER",
-                    "STOP RECORDING  /  SAVE",
-                    "TOGGLE AUTOMATIC REPLAY"
+                    "SMART MOBILE DATA"
                 )
                 val positions = ordered.map { labels.indexOf(it) }
                 assertTrue("Every primary control must be present: $positions", positions.all { it >= 0 })
                 assertTrue("Controls must follow execution order: $positions", positions.zipWithNext().all { it.first < it.second })
+                assertFalse("Home page must not expose Stop Recording / Save", labels.any { it.contains("STOP RECORDING", ignoreCase = true) })
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
                 assertFalse(labels.any { it.contains("Turn mobile data ON now") || it.contains("Turn mobile data OFF now") })
