@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         ))
 
         root.addView(text("MAINO INDUSTRIES  //  PERSONAL NETWORK SYSTEM", 9f, phosphor, true))
-        root.addView(text("WIFI PILOT  [FIELD TERMINAL]", 21f, white, true).apply {
+        root.addView(text("WIFI TERMINAL  [MAINFRAME CONSOLE]", 21f, white, true).apply {
             setPadding(0, dp(5), 0, dp(3))
         })
         root.addView(text("ANDROID 14 TARGET  •  HONOR DEVICE VALIDATION PENDING", 9f, muted))
@@ -1003,12 +1003,12 @@ class MainActivity : Activity() {
 
     private fun showShizukuSetup() {
         val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-        val message = "Maino WiFi Pilot uses Shizuku as a separately installed, user-authorised system-access bridge.\n\n" +
+        val message = "Maino WiFi Terminal uses Shizuku as a separately installed, user-authorised system-access bridge.\n\n" +
             "1. Install/open Shizuku.\n" +
             "2. Enable Developer options, then Wireless debugging.\n" +
             "3. In Shizuku, choose Start via Wireless debugging.\n" +
             "4. Pair using the pairing code shown by Android; enter it in Shizuku when prompted.\n" +
-            "5. Return here and grant Maino WiFi Pilot Shizuku permission.\n\n" +
+            "5. Return here and grant Maino WiFi Terminal Shizuku permission.\n\n" +
             "After each phone reboot, Android requires Shizuku to be started again. Maino will detect when it is unavailable."
         AlertDialog.Builder(this)
             .setTitle("Advanced System Access")
