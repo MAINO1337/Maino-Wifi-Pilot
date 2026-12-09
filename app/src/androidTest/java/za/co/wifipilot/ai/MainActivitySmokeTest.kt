@@ -36,28 +36,30 @@ class MainActivitySmokeTest {
                     }
                 }
                 collect(activity.findViewById(android.R.id.content))
+                // Stateful controls expose their current action, not a static
+                // "ENABLE / DISABLE" placeholder. Accept both valid states.
                 val ordered = listOf(
-                    "WIFI TERMINAL  [MAINFRAME CONSOLE]",
-                    "01  // NETWORK OPERATIONS",
-                    "START / STOP NETWORK MONITOR",
-                    "ENABLE / DISABLE WI-FI STABILISER",
-                    "02  // CAPTIVE PORTAL SYSTEM",
-                    "OPEN PORTAL RECORDER / WORKSPACE",
-                    "ENABLE AUTOMATIC REPLAY",
-                    "DISABLE AUTOMATIC PORTAL OPEN",
-                    "03  // PRIVILEGED SYSTEM BRIDGE",
-                    "AUTHORISE / CONNECT SHIZUKU",
-                    "04  // COMMAND CONSOLE",
-                    "EXECUTE APPROVED COMMAND",
-                    "INJECT ALL WI-FI WORKAROUNDS",
-                    "05  // CONNECTIVITY FALLBACK",
-                    "ENABLE / DISABLE SMART MOBILE DATA",
-                    "06  // DEVICE ACCESS & TESTING",
-                    "OPTIMISE BACKGROUND EXECUTION",
-                    "RUN CAPTIVE PORTAL SIMULATOR"
+                    listOf("WIFI TERMINAL  [MAINFRAME CONSOLE]"),
+                    listOf("01  // NETWORK OPERATIONS"),
+                    listOf("START NETWORK MONITOR", "STOP NETWORK MONITOR"),
+                    listOf("ENABLE WI-FI STABILISER", "DISABLE WI-FI STABILISER"),
+                    listOf("02  // CAPTIVE PORTAL SYSTEM"),
+                    listOf("OPEN PORTAL RECORDER / WORKSPACE"),
+                    listOf("ENABLE AUTOMATIC REPLAY", "DISABLE AUTOMATIC REPLAY"),
+                    listOf("DISABLE AUTOMATIC PORTAL OPEN", "ENABLE AUTOMATIC PORTAL OPEN"),
+                    listOf("03  // PRIVILEGED SYSTEM BRIDGE"),
+                    listOf("AUTHORISE / CONNECT SHIZUKU"),
+                    listOf("04  // COMMAND CONSOLE"),
+                    listOf("EXECUTE APPROVED COMMAND"),
+                    listOf("INJECT ALL WI-FI WORKAROUNDS"),
+                    listOf("05  // CONNECTIVITY FALLBACK"),
+                    listOf("ENABLE SMART FAILOVER", "DISABLE SMART FAILOVER"),
+                    listOf("06  // DEVICE ACCESS & TESTING"),
+                    listOf("OPTIMISE BACKGROUND EXECUTION"),
+                    listOf("RUN CAPTIVE PORTAL SIMULATOR")
                 )
-                val positions = ordered.map { labels.indexOf(it) }
-                assertTrue("Every terminal control must be present: $positions", positions.all { it >= 0 })
+                val positions = ordered.map { candidates -> candidates.map { labels.indexOf(it) }.firstOrNull { it >= 0 } ?: -1 }
+                assertTrue("Every terminal control must be present: $positions; visible labels=$labels", positions.all { it >= 0 })
                 assertTrue("Terminal controls must follow execution order: $positions",
                     positions.zipWithNext().all { it.first < it.second })
                 assertFalse("The home page must not expose a duplicate Stop Recording / Save control",
