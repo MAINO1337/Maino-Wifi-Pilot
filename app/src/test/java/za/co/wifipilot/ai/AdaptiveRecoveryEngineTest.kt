@@ -196,3 +196,47 @@ class AdaptiveRecoveryEngineTest {
         assertEquals(AdaptiveRecoveryEngine.assess(value), AdaptiveRecoveryEngine.assess(value))
     }
 }
+
+
+    @Test fun dhcpFaultGetsDhcpSpecificAdviceEvenAfterRepeatedFailures() {
+        val result = AdaptiveRecoveryEngine.assess(input(streak = 8).copy(
+            linkFault = WifiLinkFaultClassifier.Fault.DHCP_NO_USABLE_ADDRESS))
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_DHCP_CONFIGURATION, result.action)
+        assertTrue(result.reason.contains("DHCP"))
+    }
+
+    @Test fun missingDnsGetsDnsSpecificAdvice() {
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_DNS_CONFIGURATION,
+            AdaptiveRecoveryEngine.assess(input().copy(
+                linkFault = WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING)).action)
+    }
+
+    @Test fun missingDefaultRouteGetsRoutingAdvice() {
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_ROUTER_ROUTING,
+            AdaptiveRecoveryEngine.assess(input().copy(
+                linkFault = WifiLinkFaultClassifier.Fault.DEFAULT_ROUTE_MISSING)).action)
+    }
+
+    @Test fun captivePortalAdviceOverridesGenericRepeatedFailureEscalation() {
+        assertEquals(AdaptiveRecoveryEngine.Action.OPEN_CAPTIVE_PORTAL_SIGN_IN,
+            AdaptiveRecoveryEngine.assess(input(streak = 9).copy(
+                linkFault = WifiLinkFaultClassifier.Fault.CAPTIVE_PORTAL)).action)
+    }
+
+    @Test fun upstreamFaultDoesNotRecommendWifiRadioReset() {
+        val result = AdaptiveRecoveryEngine.assess(input(streak = 5).copy(
+            linkFault = WifiLinkFaultClassifier.Fault.UPSTREAM_OR_DNS_UNREACHABLE))
+        assertEquals(AdaptiveRecoveryEngine.Action.CHECK_ROUTER_OR_UPSTREAM, result.action)
+    }
+
+    @Test fun healthyValidatedStateOverridesStaleFaultEvidence() {
+        assertEquals(AdaptiveRecoveryEngine.Action.OBSERVE,
+            AdaptiveRecoveryEngine.assess(input(SmartConnectivityPolicy.WifiState.INTERNET_OK).copy(
+                linkFault = WifiLinkFaultClassifier.Fault.DHCP_NO_USABLE_ADDRESS)).action)
+    }
+
+    @Test fun recentRecoveryCooldownOverridesFaultAdvice() {
+        assertEquals(AdaptiveRecoveryEngine.Action.COOLDOWN,
+            AdaptiveRecoveryEngine.assess(input(lastAttempt = 99_000L).copy(
+                linkFault = WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING)).action)
+    }
