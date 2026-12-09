@@ -354,6 +354,19 @@ class MainActivity : Activity() {
 
         setContentView(scroll)
         Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        // Automatic portal intervention is enabled by default. Start the
+        // persistent network observer once notification permission is available.
+        val portalInterventionEnabled = getSharedPreferences(NetworkWatchService.RUNTIME_PREFS, MODE_PRIVATE)
+            .getBoolean(NetworkWatchService.PREF_PORTAL_AUTO_OPEN_ENABLED, true)
+        if (portalInterventionEnabled && !isMonitorRunning()) {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                pendingPortalInterventionPermission = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            } else {
+                startMonitor()
+            }
+        }
         refreshCompatibility()
         refreshShizukuStatus()
         refreshFeatureIndicators()
