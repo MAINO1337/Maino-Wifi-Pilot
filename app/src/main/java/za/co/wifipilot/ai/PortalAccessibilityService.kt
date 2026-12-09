@@ -175,6 +175,11 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal interaction detected. Capturing clicks from $eventPackage.")
             }
 
+            if (gestureCaptureOverlay != null && store.recordingActive &&
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && eventPackage == recordingPackage) {
+                enrichLastGestureFromClick(event, root)
+            }
+
             if (gestureCaptureOverlay == null && store.recordingArmed && store.recordingActive && !store.recordingPaused && sameWifi && recordingPackage != null &&
                 event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
                 eventPackage == recordingPackage) {
@@ -661,6 +666,37 @@ class PortalAccessibilityService : AccessibilityService() {
         forwardCapturedGesture(gesture)
     }
 
+    /** Adds semantic state to the coordinate gesture when a portal exposes a checkable control. */
+    private fun enrichLastGestureFromClick(event: AccessibilityEvent, activeRoot: AccessibilityNodeInfo?) {
+        if (recordedSteps.isEmpty()) return
+        val source = event.source ?: findClickSourceFromEventText(activeRoot, event) ?: return
+        var target: AccessibilityNodeInfo = source
+        try {
+            for (depth in 0 until 6) {
+                if (target.isCheckable) break
+                val parent = target.parent ?: break
+                if (target !== source) target.recycle()
+                target = parent
+            }
+            if (!target.isCheckable) return
+            val label = target.text?.toString()?.trim().orEmpty()
+                .ifBlank { target.contentDescription?.toString()?.trim().orEmpty() }
+            val lastIndex = recordedSteps.lastIndex
+            recordedSteps[lastIndex] = recordedSteps[lastIndex].copy(
+                viewId = target.viewIdResourceName.orEmpty(),
+                text = label.ifBlank { "Toggle" },
+                className = target.className?.toString().orEmpty(),
+                actionType = "TOGGLE",
+                isChecked = target.isChecked
+            )
+            store.saveDraftSteps(recordedSteps)
+            updateRecorderOverlay()
+        } finally {
+            if (target !== source) target.recycle()
+            source.recycle()
+        }
+    }
+
     private fun forwardCapturedGesture(gesture: CapturedPortalGesture) {
         val layer = gestureCaptureOverlay ?: return
         if (gesture.points.isEmpty()) {
@@ -669,7 +705,6 @@ class PortalAccessibilityService : AccessibilityService() {
         }
         layer.setPassThrough(true)
         handler.postDelayed({
-            if (gestureCaptureOverlay !== layer) return@postDelayed
             val metrics = resources.displayMetrics
             val path = Path()
             val first = gesture.points.first()
@@ -959,6 +994,8 @@ class PortalAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        gestureCaptureOverlay?.hide()
+        gestureCaptureOverlay = null
         removeRecorderOverlay()
         if(receiverRegistered) { try { unregisterReceiver(recorderCommandReceiver) } catch(_:Exception) { }; receiverRegistered=false }
         if (wifiCallbackRegistered) {
