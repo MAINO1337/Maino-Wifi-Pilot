@@ -203,9 +203,13 @@ class PortalInterventionActivity : Activity() {
         // Avoid reverting the process route during a configuration recreation.
         if (!isChangingConfigurations) {
             try { connectivity.bindProcessToNetwork(previousBoundNetwork) } catch (_: Exception) { }
+        }
+        if (::portalWebView.isInitialized) {
             try { portalWebView.stopLoading() } catch (_: Exception) { }
             try { portalWebView.clearHistory(); portalWebView.clearCache(true) } catch (_: Exception) { }
-            try { CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush() } catch (_: Exception) { }
+            if (!isChangingConfigurations) {
+                try { CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush() } catch (_: Exception) { }
+            }
             try { portalWebView.destroy() } catch (_: Exception) { }
         }
         probeExecutor.shutdownNow()
