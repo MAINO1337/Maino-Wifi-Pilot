@@ -63,6 +63,27 @@ class PortalRecorderEmulatorTest {
         )
     }
 
+    private fun swipeView(view: android.view.View) {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val x = location[0] + view.width * 0.5f
+        val yStart = location[1] + view.height * 0.82f
+        val yEnd = location[1] + view.height * 0.18f
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val down = fingerEvent(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, x, yStart)
+        val move1 = fingerEvent(downTime, downTime + 100L, android.view.MotionEvent.ACTION_MOVE, x, location[1] + view.height * 0.62f)
+        val move2 = fingerEvent(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, x, location[1] + view.height * 0.38f)
+        val up = fingerEvent(downTime, downTime + 360L, android.view.MotionEvent.ACTION_UP, x, yEnd)
+        try {
+            assertTrue("Emulator rejected swipe DOWN injection", instrumentation.uiAutomation.injectInputEvent(down, true))
+            assertTrue("Emulator rejected swipe MOVE injection", instrumentation.uiAutomation.injectInputEvent(move1, true))
+            assertTrue("Emulator rejected swipe MOVE injection", instrumentation.uiAutomation.injectInputEvent(move2, true))
+            assertTrue("Emulator rejected swipe UP injection", instrumentation.uiAutomation.injectInputEvent(up, true))
+        } finally {
+            down.recycle(); move1.recycle(); move2.recycle(); up.recycle()
+        }
+    }
+
     private fun tapView(view: android.view.View) {
         val location = IntArray(2)
         view.getLocationOnScreen(location)
@@ -142,33 +163,35 @@ class PortalRecorderEmulatorTest {
             }
             clickPortalButton("CONTINUE")
             clickPortalButton("I'm just visiting")
-            clickPortalButton("CONTINUE")
-
-            // A real one-finger swipe must be saved as a gesture path, not flattened into a click.
-            val metrics = context.resources.displayMetrics
-            val downTime = android.os.SystemClock.uptimeMillis()
-            val xStart = metrics.widthPixels * 0.82f
-            val xEnd = metrics.widthPixels * 0.18f
-            val y = metrics.heightPixels * 0.52f
-            val down = fingerEvent(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, xStart, y)
-            val move1 = fingerEvent(downTime, downTime + 100L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.62f, y)
-            val move2 = fingerEvent(downTime, downTime + 220L, android.view.MotionEvent.ACTION_MOVE, metrics.widthPixels * 0.38f, y)
-            val up = fingerEvent(downTime, downTime + 360L, android.view.MotionEvent.ACTION_UP, xEnd, y)
-            try {
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(down, true))
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(move1, true))
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(move2, true))
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(up, true))
-            } finally {
-                down.recycle(); move1.recycle(); move2.recycle(); up.recycle()
+            // A checkable consent control must be stored with its desired state.
+            scenario.onActivity { activity ->
+                val remember = activity.findViewById<android.widget.CheckBox>(R.id.portal_remember_device)
+                    ?: throw AssertionError("Portal consent checkbox missing")
+                tapView(remember)
             }
-            Thread.sleep(450)
+            Thread.sleep(350)
+
+            // Scroll the terms panel with a real one-finger gesture and verify the page moved.
+            scenario.onActivity { activity ->
+                val scroll = activity.findViewById<android.widget.ScrollView>(R.id.portal_terms_scroll)
+                    ?: throw AssertionError("Portal terms scroll view missing")
+                swipeView(scroll)
+            }
+            Thread.sleep(500)
+            scenario.onActivity { activity ->
+                val scroll = activity.findViewById<android.widget.ScrollView>(R.id.portal_terms_scroll)
+                assertTrue("Forwarded swipe did not scroll the portal content", (scroll?.scrollY ?: 0) > 0)
+            }
+            Thread.sleep(250)
+
+            clickPortalButton("CONTINUE")
             Thread.sleep(5_700)
             clickPortalButton("CONTINUE")
             Thread.sleep(1_000)
             val saved = store.loadSteps()
-            assertTrue("Recorder did not persist portal interactions", saved.size >= 4)
+            assertTrue("Recorder did not persist portal interactions", saved.size >= 6)
             assertTrue("Recorder did not preserve the swipe as a gesture action", saved.any { it.actionType == "SWIPE" })
+            assertTrue("Recorder did not preserve the checkbox state", saved.any { it.actionType == "TOGGLE" && it.isChecked == true })
         }
         context.sendBroadcast(Intent(PortalAccessibilityService.ACTION_STOP_RECORDER).setPackage(context.packageName))
     }
