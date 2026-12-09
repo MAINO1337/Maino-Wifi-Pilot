@@ -43,7 +43,6 @@ class MainActivitySmokeTest {
                     "SYSTEM TELEMETRY",
                     "PORTAL WORKSPACE",
                     "OPEN PORTAL WORKSPACE",
-                    "RUN PORTAL SIMULATOR",
                     "ENABLE AUTOMATIC REPLAY",
                     "SYSTEM AUTHORISATION",
                     "SMART MOBILE DATA"
@@ -51,6 +50,7 @@ class MainActivitySmokeTest {
                 val positions = ordered.map { labels.indexOf(it) }
                 assertTrue("Every primary control must be present: $positions", positions.all { it >= 0 })
                 assertTrue("Controls must follow execution order: $positions", positions.zipWithNext().all { it.first < it.second })
+                assertFalse("Home page must not expose the portal simulator shortcut; it belongs inside the portal workspace menu", labels.any { it.contains("RUN PORTAL SIMULATOR", ignoreCase = true) })
                 assertFalse("Home page must not expose Stop Recording / Save", labels.any { it.contains("STOP RECORDING", ignoreCase = true) })
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
