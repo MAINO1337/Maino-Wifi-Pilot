@@ -17,6 +17,15 @@ class PortalTextDetectorTest {
         assertTrue(PortalTextDetector.isLikelyPortal("I accept the Terms and Conditions"))
     }
 
+    @Test fun classifiesCapitalSessionExpiryAndVisitorSelection() {
+        assertTrue(PortalTextDetector.isLikelyPortal("Your session has expired. Continue"))
+        assertTrue(PortalTextDetector.isLikelyPortal("I'm just visiting"))
+    }
+
+    @Test fun completedPortalPageDoesNotTriggerReplay() {
+        assertFalse(PortalTextDetector.isLikelyPortal("Connected Successfully"))
+    }
+
     @Test fun detectsWorkGuestPortalVisitorFlow() {
         assertTrue(PortalTextDetector.isLikelyPortal("I'm just visiting  Continue"))
     }

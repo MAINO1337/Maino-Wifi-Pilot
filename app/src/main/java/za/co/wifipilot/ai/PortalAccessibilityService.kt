@@ -62,6 +62,9 @@ class PortalAccessibilityService : AccessibilityService() {
     private var replayedThisSession = false
     private var lastReplayAttemptElapsedMs = 0L
     private var lastAlertElapsedMs = 0L
+    private var portalReplayWatchdog: Runnable? = null
+    private var portalReplayWatchdogStartedElapsedMs = 0L
+    private var mainoPortalSurfaceReady = false
     private var wifiCallbackRegistered = false
     private var windowManager: WindowManager? = null
     private var recorderOverlay: View? = null
@@ -89,7 +92,24 @@ class PortalAccessibilityService : AccessibilityService() {
         }?.start()
     }
     private val overlayTicker = object : Runnable { override fun run() { if(recorderOverlay==null || !::store.isInitialized || !store.recordingArmed) return; updateRecorderOverlay(); handler.postDelayed(this,1000L) } }
-    private val recorderCommandReceiver = object : BroadcastReceiver() { override fun onReceive(context:Context?,intent:Intent?) { when(intent?.action) { ACTION_REFRESH_RECORDER -> syncRecorderOverlay(); ACTION_STOP_RECORDER -> stopRecordingAndSave() } } }
+    private val recorderCommandReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_REFRESH_RECORDER -> syncRecorderOverlay()
+                ACTION_STOP_RECORDER -> stopRecordingAndSave()
+                ACTION_PORTAL_UI_READY -> {
+                    mainoPortalSurfaceReady = true
+                    beginPortalReplayWatchdog("MAINO_PORTAL_WEBVIEW_READY")
+                }
+                ACTION_PORTAL_UI_CLOSED -> {
+                    mainoPortalSurfaceReady = false
+                    portalReplayWatchdog?.let(handler::removeCallbacks)
+                    portalReplayWatchdog = null
+                    replaying = false
+                }
+            }
+        }
+    }
     private val wifiValidationCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: android.net.Network, caps: NetworkCapabilities) {
             if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
@@ -97,7 +117,7 @@ class PortalAccessibilityService : AccessibilityService() {
                 replayedThisSession = false
             } else if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
                 ::store.isInitialized && store.isCurrentWifiProfile(this@PortalAccessibilityService)) {
-                notifyPortalDetected()
+                beginPortalReplayWatchdog("WIFI_NETWORK_CALLBACK")
             }
         }
     }
@@ -105,7 +125,12 @@ class PortalAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         store=PortalWorkflowStore(this); windowManager=getSystemService(WINDOW_SERVICE) as WindowManager; createNotificationChannel()
-        val filter=IntentFilter().apply { addAction(ACTION_REFRESH_RECORDER); addAction(ACTION_STOP_RECORDER) }
+        val filter=IntentFilter().apply {
+            addAction(ACTION_REFRESH_RECORDER)
+            addAction(ACTION_STOP_RECORDER)
+            addAction(ACTION_PORTAL_UI_READY)
+            addAction(ACTION_PORTAL_UI_CLOSED)
+        }
         try { if(Build.VERSION.SDK_INT>=33) registerReceiver(recorderCommandReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recorderCommandReceiver,filter); receiverRegistered=true } catch(_:Exception) { }
         syncRecorderOverlay()
         try {
@@ -196,21 +221,103 @@ class PortalAccessibilityService : AccessibilityService() {
                 }
             }
 
-            if (!wifiValidated && (likelyPortal || captivePortalNetwork) && sameWifi) {
-                if (store.autoReplayEnabled && !store.recordingArmed &&
-                    !replayedThisSession && !replaying &&
-                    SystemClock.elapsedRealtime() - lastReplayAttemptElapsedMs >= REPLAY_RETRY_COOLDOWN_MS &&
-                    store.loadSteps().isNotEmpty()) {
-                    replayedThisSession = true
-                    lastReplayAttemptElapsedMs = SystemClock.elapsedRealtime()
-                    startReplay(store.loadSteps(), 0)
-                } else if (!store.autoReplayEnabled) {
-                    notifyPortalDetected()
-                }
+            if (!wifiValidated && sameWifi && (likelyPortal || captivePortalNetwork)) {
+                beginPortalReplayWatchdog("ACCESSIBILITY_EVENT")
             }
         } finally {
             root?.recycle()
         }
+    }
+
+    /**
+     * Wait for the actual portal window before replaying. Network callbacks can arrive
+     * before Android has opened the sign-in UI, so this bounded watchdog bridges that
+     * timing gap. It never dispatches gestures against an unrelated foreground screen.
+     */
+    private fun beginPortalReplayWatchdog(reason: String) {
+        if (!::store.isInitialized || portalReplayWatchdog != null) return
+        portalReplayWatchdogStartedElapsedMs = SystemClock.elapsedRealtime()
+        val watchdog = object : Runnable {
+            override fun run() {
+                if (!::store.isInitialized) {
+                    portalReplayWatchdog = null
+                    return
+                }
+                if (isWifiValidated()) {
+                    replayedThisSession = false
+                    portalReplayWatchdog = null
+                    notifyStatus("Wi-Fi internet is validated. Portal recovery is no longer needed.")
+                    return
+                }
+                if (!store.isCurrentWifiProfile(this@PortalAccessibilityService)) {
+                    portalReplayWatchdog = null
+                    notifyStatus("Portal recovery paused: the connected Wi-Fi does not match the saved workflow profile.")
+                    return
+                }
+
+                val root = rootInActiveWindow
+                val portalVisible = try {
+                    root != null && isPortalWindowVisible(root, collectText(root))
+                } catch (_: Throwable) {
+                    false
+                } finally {
+                    try { root?.recycle() } catch (_: Throwable) { }
+                }
+                if (portalVisible) {
+                    if (!store.autoReplayEnabled) {
+                        portalReplayWatchdog = null
+                        notifyPortalDetected()
+                        return
+                    }
+                    if (store.recordingArmed) {
+                        portalReplayWatchdog = null
+                        notifyStatus("Portal detected, but automatic replay is paused while the recorder is armed.")
+                        return
+                    }
+                    val steps = store.loadSteps()
+                    if (steps.isEmpty()) {
+                        portalReplayWatchdog = null
+                        notifyStatus("Portal detected, but this Wi-Fi profile has no saved interactions to replay.")
+                        return
+                    }
+                    if (!replaying && !replayedThisSession &&
+                        SystemClock.elapsedRealtime() - lastReplayAttemptElapsedMs >= REPLAY_RETRY_COOLDOWN_MS) {
+                        replayedThisSession = true
+                        lastReplayAttemptElapsedMs = SystemClock.elapsedRealtime()
+                        notifyStatus("Portal screen is ready. Starting ${steps.size} saved interactions (${reason}).")
+                        portalReplayWatchdog = null
+                        startReplay(steps, 0)
+                        return
+                    }
+                }
+
+                val elapsed = SystemClock.elapsedRealtime() - portalReplayWatchdogStartedElapsedMs
+                if (elapsed >= PORTAL_UI_WAIT_TIMEOUT_MS) {
+                    portalReplayWatchdog = null
+                    notifyStatus(
+                        if (store.autoReplayEnabled) {
+                            "Portal was detected, but no accessible sign-in screen appeared. Open the Wi-Fi sign-in notification and keep the portal visible; replay was not sent to another app."
+                        } else {
+                            "Portal detected. Automatic replay is disabled for this Wi-Fi profile."
+                        }
+                    )
+                    return
+                }
+                handler.postDelayed(this, PORTAL_UI_POLL_INTERVAL_MS)
+            }
+        }
+        portalReplayWatchdog = watchdog
+        handler.post(watchdog)
+    }
+
+    private fun isPortalWindowVisible(root: AccessibilityNodeInfo, visibleText: String): Boolean {
+        if (PortalTextDetector.isLikelyPortal(visibleText)) return true
+        val foregroundPackage = root.packageName?.toString().orEmpty()
+        if (foregroundPackage == packageName && mainoPortalSurfaceReady &&
+            visibleText.contains("WI-FI SIGN-IN REQUIRED", ignoreCase = true)) return true
+        // Some Android captive-portal WebViews expose no useful text. In that case
+        // accept only the platform captive-portal package, never an arbitrary app.
+        return foregroundPackage.contains("captiveportal", ignoreCase = true) && isWifiCaptivePortal()
     }
 
     private fun isSafeToBindRecordingPackage(event: AccessibilityEvent): Boolean {
@@ -808,19 +915,74 @@ class PortalAccessibilityService : AccessibilityService() {
                 notifyStatus("Portal replay paused: the sign-in page is not visible.")
                 return@postDelayed
             }
+            val visibleText = try { collectText(root) } catch (_: Throwable) { "" }
+            if (!isPortalWindowVisible(root, visibleText)) {
+                root.recycle()
+                replaying = false
+                replayedThisSession = false
+                notifyStatus("Portal replay paused: the foreground page no longer matches a captive portal.")
+                return@postDelayed
+            }
+            val stateBeforeAction = PortalTextDetector.classify(visibleText)
             performRecordedStep(root, step) { success ->
                 if (!success) {
                     replaying = false
                     replayedThisSession = false
                     notifyStatus("Portal replay stopped: Android could not complete a recorded action safely.")
-                } else if (store.autoReplayEnabled && store.isCurrentWifiProfile(this) && !isWifiValidated()) {
-                    startReplay(steps, index + 1)
                 } else {
-                    replaying = false
+                    awaitPortalUiTransition(stateBeforeAction) { nextState ->
+                        when {
+                            nextState == PortalPageState.PORTAL_COMPLETE -> {
+                                replaying = false
+                                notifyStatus("Portal reports a completed connection. Waiting for Android to validate Wi-Fi internet.")
+                            }
+                            nextState == PortalPageState.NOT_PORTAL && !isWifiCaptivePortal() -> {
+                                replaying = false
+                                replayedThisSession = false
+                                notifyStatus("Portal replay paused because the portal page disappeared before the Wi-Fi connection was validated.")
+                            }
+                            store.autoReplayEnabled && store.isCurrentWifiProfile(this) && !isWifiValidated() ->
+                                startReplay(steps, index + 1)
+                            else -> replaying = false
+                        }
+                    }
                 }
             }
             root.recycle()
         }, step.delayMs.coerceIn(0L, 30_000L))
+    }
+
+    /**
+     * After each successful interaction, watch the visible portal state for a transition.
+     * Navigation actions advance as soon as the next portal state is recognised; controls
+     * that do not navigate receive a bounded settle window before the next recorded action.
+     */
+    private fun awaitPortalUiTransition(
+        previousState: PortalPageState,
+        completion: (PortalPageState) -> Unit
+    ) {
+        val started = SystemClock.elapsedRealtime()
+        val poll = object : Runnable {
+            override fun run() {
+                val root = rootInActiveWindow
+                val currentState = try {
+                    root?.let { PortalTextDetector.classify(collectText(it)) } ?: PortalPageState.NOT_PORTAL
+                } catch (_: Throwable) {
+                    PortalPageState.NOT_PORTAL
+                } finally {
+                    try { root?.recycle() } catch (_: Throwable) { }
+                }
+                val elapsed = SystemClock.elapsedRealtime() - started
+                val stateChanged = currentState != PortalPageState.NOT_PORTAL && currentState != previousState
+                if (currentState == PortalPageState.PORTAL_COMPLETE || stateChanged ||
+                    elapsed >= PORTAL_STATE_WAIT_TIMEOUT_MS) {
+                    completion(currentState)
+                } else {
+                    handler.postDelayed(this, PORTAL_STATE_POLL_INTERVAL_MS)
+                }
+            }
+        }
+        handler.postDelayed(poll, PORTAL_STATE_POLL_INTERVAL_MS)
     }
 
     /**
@@ -879,7 +1041,7 @@ class PortalAccessibilityService : AccessibilityService() {
             targets.forEach { try { it.recycle() } catch (_: Throwable) { } }
             if (clicked) {
                 // Allow the portal's page transition/DOM update to settle before the next action.
-                handler.postDelayed({ completion(true) }, 180L)
+                handler.postDelayed({ completion(true) }, PORTAL_ACTION_SETTLE_MS)
             } else if (step.path.isNotEmpty()) {
                 dispatchRecordedGestureWithRetry(step, 0, completion)
             } else {
@@ -1121,10 +1283,11 @@ class PortalAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() { handler.removeCallbacksAndMessages(null); replaying=false }
+    override fun onInterrupt() { handler.removeCallbacksAndMessages(null); portalReplayWatchdog = null; replaying=false }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        portalReplayWatchdog = null
         gestureCaptureOverlay?.hide()
         gestureCaptureOverlay = null
         removeRecorderOverlay()
@@ -1142,10 +1305,17 @@ class PortalAccessibilityService : AccessibilityService() {
     companion object {
         const val ACTION_REFRESH_RECORDER = "za.co.wifipilot.ai.action.REFRESH_PORTAL_RECORDER"
         const val ACTION_STOP_RECORDER = "za.co.wifipilot.ai.action.STOP_PORTAL_RECORDER"
+        const val ACTION_PORTAL_UI_READY = "za.co.wifipilot.ai.action.PORTAL_UI_READY"
+        const val ACTION_PORTAL_UI_CLOSED = "za.co.wifipilot.ai.action.PORTAL_UI_CLOSED"
         private const val CHANNEL_ID = "maino_wifi_portal_alerts"
         private const val PORTAL_NOTIFICATION_ID = 74
         private const val ALERT_COOLDOWN_MS = 120_000L
         private const val REPLAY_RETRY_COOLDOWN_MS = 30_000L
+        private const val PORTAL_UI_WAIT_TIMEOUT_MS = 45_000L
+        private const val PORTAL_UI_POLL_INTERVAL_MS = 700L
+        private const val PORTAL_ACTION_SETTLE_MS = 500L
+        private const val PORTAL_STATE_POLL_INTERVAL_MS = 250L
+        private const val PORTAL_STATE_WAIT_TIMEOUT_MS = 1_800L
         private const val MAX_GESTURE_DISPATCH_ATTEMPTS = 4
         private const val GESTURE_CALLBACK_TIMEOUT_MS = 2_500L
         private val GESTURE_RETRY_DELAYS_MS = longArrayOf(120L, 260L, 520L)

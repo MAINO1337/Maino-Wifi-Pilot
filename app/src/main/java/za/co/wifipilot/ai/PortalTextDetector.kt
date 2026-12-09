@@ -104,8 +104,18 @@ internal object PortalTextDetector {
     fun classify(visibleText: String): PortalPageState =
         findHandler(visibleText)?.state ?: PortalPageState.NOT_PORTAL
 
-    /** HTML-aware fallback for a controlled portal WebView; no form values are read or submitted. */
+    /** Detects a known portal platform from its URL and optional HTML fingerprint. */
+    fun identifyProvider(pageUrl: String, html: String = ""): PortalProviderMatch? =
+        PortalProviderFingerprints.identify(pageUrl, html)
+
+    /**
+     * HTML-aware fallback for a controlled portal WebView.
+     * Provider fingerprints improve recognition, but never imply authentication.
+     * No form values are read or submitted.
+     */
     fun classifyHtml(html: String, pageUrl: String): PortalPageState {
+        val provider = identifyProvider(pageUrl, html)
+        if (provider != null) return PortalPageState.LOGIN_REQUIRED
         val analysis = PortalHtmlFormAnalyzer.analyze(html, pageUrl)
         return when (analysis.preferredForm?.kind) {
             PortalFormKind.LOGIN -> PortalPageState.LOGIN_REQUIRED

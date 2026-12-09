@@ -74,6 +74,66 @@ class PrivilegedUserService : IUserService.Stub() {
     private fun commandFailed(output: String): Boolean =
         !WifiRadioCommandVerifier.commandAccepted(output)
 
+    override fun runTerminalCommand(command: String): String {
+        val action = SafeTerminalCommand.parse(command)
+            ?: return "REJECTED: unsupported command. Type help for allowed commands."
+        val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
+        if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid"
+        return when (action) {
+            SafeTerminalCommand.Action.HELP -> SafeTerminalCommand.helpText
+            SafeTerminalCommand.Action.WIFI_STATUS -> runCommand("/system/bin/cmd", "wifi", "status")
+            SafeTerminalCommand.Action.WIFI_DIAGNOSTICS -> buildString {
+                appendLine("=== WIFI STATUS ===")
+                appendLine(runCommand("/system/bin/cmd", "wifi", "status"))
+                appendLine("=== WIFI SERVICE ===")
+                append(runCommand("/system/bin/dumpsys", "wifi").take(5_000))
+            }
+            SafeTerminalCommand.Action.NETWORK_STATUS -> runCommand("/system/bin/dumpsys", "connectivity").take(8_000)
+            SafeTerminalCommand.Action.SYSTEM_STATUS -> getSystemStatus()
+            SafeTerminalCommand.Action.WIFI_RECOVER -> recoverWifiConnection()
+            SafeTerminalCommand.Action.WIFI_SCAN -> {
+                val start = runCommand("/system/bin/cmd", "wifi", "start-scan")
+                val results = runCommand("/system/bin/cmd", "wifi", "list-scan-results")
+                "SCAN_REQUEST=$start\nSCAN_RESULTS\n$results"
+            }
+        }
+    }
+
+    override fun injectWifiWorkarounds(): String {
+        val uid = try { Os.getuid() } catch (_: Throwable) { -1 }
+        if (uid != 2000 && uid != 0) return "NOT_EXECUTED: unexpected privilege UID $uid"
+        val before = runCommand("/system/bin/cmd", "wifi", "status")
+        if (!before.contains("Wifi is enabled", ignoreCase = true)) {
+            return "PREFLIGHT=NOT_CONFIRMED\nWi-Fi status: $before\nNo radio changes were made."
+        }
+        val radio = recoverWifiConnection()
+        val finalWifi = runCommand("/system/bin/cmd", "wifi", "status")
+        if (!WifiRadioCommandVerifier.shouldRequestPostRecoveryScan(radio, finalWifi)) {
+            return buildString {
+                appendLine("1. PRIVILEGE UID: $uid")
+                appendLine("2. INITIAL WIFI STATE: $before")
+                appendLine("3. RADIO RECOVERY: $radio")
+                appendLine("4. FINAL WIFI READ-BACK: $finalWifi")
+                append("5. FOLLOW-UP SCAN: SKIPPED — radio recovery was not verified.")
+            }
+        }
+        val scanStart = runCommand("/system/bin/cmd", "wifi", "start-scan")
+        val scanAccepted = WifiRadioCommandVerifier.commandAccepted(scanStart)
+        val serviceState = runCommand("/system/bin/dumpsys", "wifi").take(3_000)
+        return buildString {
+            appendLine("1. PRIVILEGE UID: $uid")
+            appendLine("2. INITIAL WIFI STATE: $before")
+            appendLine("3. RADIO RECOVERY: $radio")
+            appendLine("4. SCAN REQUEST: " + if (scanAccepted) "ACCEPTED" else "NOT_CONFIRMED")
+            appendLine("   $scanStart")
+            appendLine("5. FINAL WIFI READ-BACK: $finalWifi")
+            appendLine("6. WIFI SERVICE EVIDENCE:")
+            append(serviceState)
+            appendLine()
+            append("REASSOCIATION: NOT CLAIMED VERIFIED — confirm INTERNET_OK in Maino's live network monitor.")
+        }
+    }
+
     override fun applyMobileDataPolicy(wifiInternetValidated: Boolean): String =
         setMobileDataEnabled(!wifiInternetValidated)
 

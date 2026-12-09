@@ -7,8 +7,10 @@ import java.net.URL
 /**
  * A conservative, network-bound captive portal probe.
  *
- * A 204 response is a clean probe. Redirects and intercepted non-204 responses
- * indicate a likely portal. Transport failures are inconclusive, never "portal".
+ * HTTPS is attempted first. If TLS is inconclusive (common when a portal
+ * intercepts only cleartext probes), a plain-HTTP 204 probe is attempted on
+ * the same Wi-Fi Network. Redirects/intercepted non-204 responses indicate a
+ * likely portal. Transport failures remain inconclusive, never "portal".
  */
 internal object CaptivePortalProbe {
     enum class Result { INTERNET_PROBE_OK, CAPTIVE_PORTAL, INDETERMINATE }
@@ -21,9 +23,22 @@ internal object CaptivePortalProbe {
     }
 
     fun probe(network: Network): Result {
-        val connection = network.openConnection(
-            URL("https://connectivitycheck.gstatic.com/generate_204")
-        ) as HttpURLConnection
+        val https = try {
+            probeEndpoint(network, HTTPS_PROBE_URL)
+        } catch (_: Exception) {
+            Result.INDETERMINATE
+        }
+        if (https != Result.INDETERMINATE) return https
+
+        return try {
+            probeEndpoint(network, HTTP_PROBE_URL)
+        } catch (_: Exception) {
+            Result.INDETERMINATE
+        }
+    }
+
+    private fun probeEndpoint(network: Network, endpoint: String): Result {
+        val connection = network.openConnection(URL(endpoint)) as HttpURLConnection
         return try {
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = false
@@ -39,6 +54,8 @@ internal object CaptivePortalProbe {
         }
     }
 
+    private const val HTTPS_PROBE_URL = "https://connectivitycheck.gstatic.com/generate_204"
+    private const val HTTP_PROBE_URL = "http://connectivitycheck.gstatic.com/generate_204"
     private const val CONNECT_TIMEOUT_MS = 3_500
     private const val READ_TIMEOUT_MS = 3_500
 }

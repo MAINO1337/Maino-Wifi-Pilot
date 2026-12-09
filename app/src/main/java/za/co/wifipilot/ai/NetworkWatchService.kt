@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.LinkProperties
 import android.net.NetworkRequest
 import java.net.HttpURLConnection
 import java.net.URL
@@ -52,6 +53,8 @@ class NetworkWatchService : Service() {
     // One bounded, network-bound HTTP probe per Wi-Fi Network. It never falls back to cellular.
     private val portalProbeExecutor = Executors.newFixedThreadPool(2)
     private val portalProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
+    private val dnsProbeExecutor = Executors.newSingleThreadExecutor()
+    private val dnsProbeInFlight = ConcurrentHashMap.newKeySet<Network>()
     private val keepAliveExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var keepAliveInFlight = false
     private val wifiRadioRecoveryInFlight = AtomicBoolean(false)
@@ -100,7 +103,7 @@ class NetworkWatchService : Service() {
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName("za.co.wifipilot.ai", PrivilegedUserService::class.java.name)
-    ).daemon(false).tag("maino-network-guard").processNameSuffix("networkguard").debuggable(false).version(4)
+    ).daemon(false).tag("maino-network-guard").processNameSuffix("networkguard").debuggable(false).version(5)
 
     private val userServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -186,10 +189,13 @@ class NetworkWatchService : Service() {
 
         override fun onLost(network: Network) {
             wifiNetworks.remove(network)
+            dnsProbeInFlight.remove(network)
             recomputeWifiState()
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val previousNetworkState = wifiNetworks[network]
+                ?: SmartConnectivityPolicy.WifiState.DISCONNECTED
             val state = when {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ->
                     SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
@@ -198,9 +204,122 @@ class NetworkWatchService : Service() {
                 else -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             }
             wifiNetworks[network] = state
-            recomputeWifiState()
+            publishLinkDiagnostics(network)
+            // A second validated Wi-Fi Network must not mask this portal transition.
+            if (state == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                mainHandler.post { handleCaptivePortalDetected(previousNetworkState, network) }
+            }
+            recomputeWifiState(network)
             if (state == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
                 probeForCaptivePortal(network)
+            }
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            publishLinkDiagnostics(network, linkProperties)
+        }
+    }
+
+    /**
+     * Persist a reasoned diagnosis from Android's Wi-Fi link properties.
+     * This is diagnostic only; it never changes network settings.
+     */
+    private fun publishLinkDiagnostics(network: Network, supplied: LinkProperties? = null) {
+        val caps = connectivity.getNetworkCapabilities(network) ?: return
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+        val properties = supplied ?: connectivity.getLinkProperties(network) ?: return
+        val hasUsableAddress = properties.linkAddresses.any { link ->
+            val address = link.address
+            !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress
+        }
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val dnsSampleElapsed = prefs.getLong("wifi_dns_probe_updated_elapsed", -1L)
+        val dnsSampleNetwork = prefs.getLong("wifi_dns_probe_network_handle", -1L)
+        val dnsSampleFresh = dnsSampleNetwork == network.networkHandle &&
+            dnsSampleElapsed >= 0L && now >= dnsSampleElapsed &&
+            now - dnsSampleElapsed <= DNS_PROBE_FRESHNESS_MS
+        val dnsSucceeded = if (dnsSampleFresh) when (prefs.getString("wifi_dns_probe_result", null)) {
+            "RESOLVED" -> true
+            "FAILED_CONFIRMED" -> false
+            else -> null
+        } else null
+        val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val isPortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val hasDns = properties.dnsServers.isNotEmpty()
+        val hasDefaultRoute = properties.routes.any { it.isDefaultRoute }
+        val fault = WifiLinkFaultClassifier.classify(
+            hasWifiTransport = true,
+            hasInternetCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isValidated = isValidated,
+            isCaptivePortal = isPortal,
+            hasUsableIpAddress = hasUsableAddress,
+            hasDnsServers = hasDns,
+            hasDefaultRoute = hasDefaultRoute,
+            dnsResolutionSucceeded = dnsSucceeded
+        )
+        prefs.edit()
+            .putString("wifi_link_fault", fault.name)
+            .putLong("wifi_link_fault_updated_elapsed", now)
+            .apply()
+        if (!isValidated && !isPortal && hasUsableAddress && hasDns && hasDefaultRoute) {
+            probeDnsForNetwork(network)
+        }
+    }
+
+    /**
+     * DNS lookup is explicitly bound to this Wi-Fi Network. Two consecutive
+     * failures are required before reporting a resolver fault; one timeout is
+     * inconclusive. No hostname or IP address is persisted.
+     */
+    private fun probeDnsForNetwork(network: Network) {
+        if (!wifiNetworks.containsKey(network) ||
+            wifiNetworks[network] != SmartConnectivityPolicy.WifiState.NO_INTERNET) return
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val last = prefs.getLong("wifi_dns_probe_last_attempt_elapsed", -1L)
+        val previousNetwork = prefs.getLong("wifi_dns_probe_network_handle", -1L)
+        if (previousNetwork != network.networkHandle) {
+            prefs.edit()
+                .putInt("wifi_dns_probe_failure_streak", 0)
+                .putString("wifi_dns_probe_result", "INCONCLUSIVE")
+                .putLong("wifi_dns_probe_network_handle", network.networkHandle)
+                .apply()
+        }
+        if (previousNetwork == network.networkHandle && last >= 0L &&
+            now >= last && now - last < DNS_PROBE_INTERVAL_MS) return
+        if (!dnsProbeInFlight.add(network)) return
+        prefs.edit()
+            .putLong("wifi_dns_probe_last_attempt_elapsed", now)
+            .putLong("wifi_dns_probe_network_handle", network.networkHandle)
+            .apply()
+        dnsProbeExecutor.execute {
+            val resolved = try {
+                network.getAllByName(DNS_PROBE_HOSTNAME).isNotEmpty()
+            } catch (_: Exception) { false }
+            if (wifiNetworks.containsKey(network) &&
+                wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                val current = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+                val previousFailures = current.getInt("wifi_dns_probe_failure_streak", 0)
+                val failures = if (resolved) 0 else (previousFailures + 1).coerceAtMost(10)
+                current.edit()
+                    .putString("wifi_dns_probe_result", when {
+                        resolved -> "RESOLVED"
+                        failures >= DNS_FAILURES_TO_CONFIRM -> "FAILED_CONFIRMED"
+                        else -> "INCONCLUSIVE"
+                    })
+                    .putInt("wifi_dns_probe_failure_streak", failures)
+                    .putLong("wifi_dns_probe_updated_elapsed", SystemClock.elapsedRealtime())
+                    .apply()
+                publishLinkDiagnostics(network)
+            }
+            dnsProbeInFlight.remove(network)
+            if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                mainHandler.postDelayed({
+                    if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                        probeDnsForNetwork(network)
+                    }
+                }, DNS_PROBE_INTERVAL_MS)
             }
         }
     }
@@ -220,19 +339,32 @@ class NetworkWatchService : Service() {
                 if (result == CaptivePortalProbe.Result.CAPTIVE_PORTAL &&
                     wifiNetworks.containsKey(network) &&
                     wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    val previousNetworkState = wifiNetworks[network]
+                        ?: SmartConnectivityPolicy.WifiState.NO_INTERNET
                     wifiNetworks[network] = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
-                    recomputeWifiState()
+                    mainHandler.post { handleCaptivePortalDetected(previousNetworkState, network) }
+                    recomputeWifiState(network)
                 }
             } catch (_: Throwable) {
                 // A timeout, DNS failure or blocked probe is inconclusive; Android's
                 // NetworkCapabilities remains the source of truth in that case.
             } finally {
                 portalProbeInFlight.remove(network)
+                // Keep checking unvalidated Wi-Fi even when the optional Wi-Fi
+                // stabiliser/keep-alive feature is disabled. Stop automatically
+                // when Android validates the link or a portal is identified.
+                if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    mainHandler.postDelayed({
+                        if (wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                            probeForCaptivePortal(network)
+                        }
+                    }, PORTAL_DETECTION_RETRY_MS)
+                }
             }
         }
     }
 
-    private fun recomputeWifiState() {
+    private fun recomputeWifiState(portalNetwork: Network? = null) {
         val previousState = wifiState
         wifiState = when {
             wifiNetworks.values.any { it == SmartConnectivityPolicy.WifiState.INTERNET_OK } ->
@@ -253,9 +385,93 @@ class NetworkWatchService : Service() {
                 .putString("last_wifi_transition", "${previousState.name} -> ${wifiState.name}")
                 .putLong("last_wifi_transition_elapsed", SystemClock.elapsedRealtime())
                 .apply()
+            if (wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                val affectedNetwork = portalNetwork ?: wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key
+                mainHandler.post { handleCaptivePortalDetected(previousState, affectedNetwork) }
+            } else if (wifiState == SmartConnectivityPolicy.WifiState.INTERNET_OK) {
+                getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
+                getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean("portal_intervention_pending", false)
+                    .putLong("portal_intervention_validated_elapsed", SystemClock.elapsedRealtime())
+                    .apply()
+            }
         }
         publishWifiTelemetry()
         updateNotification()
+    }
+
+    /**
+     * Manual-intervention fallback, independent of saved gesture workflows.
+     * Android 10+ can block activities launched from a background service; in
+     * that case the high-priority notification remains the user-visible route.
+     */
+    private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState, portalNetwork: Network? = null) {
+        val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val pending = prefs.getBoolean("portal_intervention_pending", false)
+        val last = prefs.getLong("portal_intervention_last_elapsed", -1L)
+        if (!PortalInterventionGate.shouldOpen(
+                autoOpenEnabled = prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true),
+                interventionPending = pending,
+                lastAttemptElapsedMs = last,
+                nowElapsedMs = now,
+                cooldownMs = PORTAL_INTERVENTION_COOLDOWN_MS
+            )) return
+
+        prefs.edit()
+            .putBoolean("portal_intervention_pending", true)
+            .putLong("portal_intervention_last_elapsed", now)
+            .putString("portal_intervention_source", "NETWORK_STATE_TRANSITION")
+            .putString("portal_intervention_previous_state", previousState.name)
+            .apply()
+
+        val openSignIn = Intent(this, PortalInterventionActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .apply {
+                (portalNetwork ?: wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key)?.let { putExtra(PortalInterventionActivity.EXTRA_WIFI_NETWORK, it) }
+            }
+        val signInPendingIntent = PendingIntent.getActivity(
+            this,
+            PORTAL_INTERVENTION_REQUEST_CODE,
+            openSignIn,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, PORTAL_INTERVENTION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Wi-Fi sign-in required")
+            .setContentText("Your Wi-Fi portal session may have expired. Open the sign-in page to restore internet.")
+            .setStyle(Notification.BigTextStyle().bigText(
+                "Your Wi-Fi connection is still present, but internet access is blocked by a captive portal. " +
+                    "Open the sign-in page and complete the network's instructions. This works even when no automation is recorded."
+            ))
+            .setContentIntent(signInPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_view,
+                "OPEN WI-FI SIGN-IN",
+                signInPendingIntent
+            )
+            .setCategory(Notification.CATEGORY_ERROR)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .setAutoCancel(false)
+            .build()
+
+        try {
+            getSystemService(NotificationManager::class.java)
+                .notify(PORTAL_INTERVENTION_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) { }
+
+        // Best-effort foreground launch. If Android's background-activity policy
+        // rejects it, the notification action above remains available.
+        try {
+            startActivity(openSignIn)
+            prefs.edit().putBoolean("portal_intervention_launch_attempted", true).apply()
+        } catch (_: Exception) {
+            prefs.edit().putBoolean("portal_intervention_launch_attempted", false).apply()
+        }
     }
 
     private fun isWifiStabilizerEnabled(): Boolean =
@@ -341,6 +557,22 @@ class NetworkWatchService : Service() {
             now - storedWindowStart < WifiStabilizerEngine.RADIO_RECOVERY_WINDOW_MS
         val attemptsInWindow = if (windowIsCurrent)
             prefs.getInt("wifi_radio_recovery_attempts_in_window", 0) else 0
+        val diagnosisElapsed = prefs.getLong("wifi_link_fault_updated_elapsed", -1L)
+        val diagnosisIsFresh = diagnosisElapsed >= 0L && now >= diagnosisElapsed &&
+            now - diagnosisElapsed <= LINK_DIAGNOSIS_MAX_AGE_MS
+        val diagnosedFault = if (diagnosisIsFresh) {
+            prefs.getString("wifi_link_fault", null)?.let { raw ->
+                runCatching { WifiLinkFaultClassifier.Fault.valueOf(raw) }.getOrNull()
+            }
+        } else null
+        if (!WifiRadioRecoveryPolicy.shouldAttemptForFault(diagnosedFault)) {
+            prefs.edit()
+                .putString("wifi_radio_recovery_result", "SKIPPED_FAULT_NOT_RADIO_RECOVERABLE")
+                .putString("wifi_radio_recovery_detail",
+                    "Radio cycle skipped: fresh link diagnosis is ${diagnosedFault?.name}. Resolve the diagnosed portal, DNS, route or upstream fault instead of cycling Wi-Fi.")
+                .apply()
+            return
+        }
         val eligible = WifiStabilizerEngine.shouldAttemptRadioRecovery(
             enabled = isWifiStabilizerEnabled(),
             state = wifiState,
@@ -434,7 +666,11 @@ class NetworkWatchService : Service() {
                     wifiState)
             )
             val summary = WifiLinkHistory.analyse(updatedHistory)
+            val prediction = WifiLinkPredictor.assess(updatedHistory)
             prefs.edit()
+                .putString("wifi_link_prediction", prediction.risk.name)
+                .putString("wifi_link_prediction_reason", prediction.reason)
+                .putLong("wifi_link_prediction_updated_ms", System.currentTimeMillis())
                 .putString("wifi_link_history", WifiLinkHistory.encode(updatedHistory))
                 .putLong("wifi_link_history_last_sample_elapsed", nowElapsed)
                 .putInt("wifi_health_sample_count", summary?.sampleCount ?: 0)
@@ -464,6 +700,15 @@ class NetworkWatchService : Service() {
         val failureStreak = history.asReversed().takeWhile {
             it.state != SmartConnectivityPolicy.WifiState.INTERNET_OK
         }.size
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val faultUpdatedElapsed = prefs.getLong("wifi_link_fault_updated_elapsed", -1L)
+        val faultIsFresh = faultUpdatedElapsed >= 0L && nowElapsed >= faultUpdatedElapsed &&
+            nowElapsed - faultUpdatedElapsed <= LINK_DIAGNOSIS_MAX_AGE_MS
+        val linkFault = if (faultIsFresh) {
+            prefs.getString("wifi_link_fault", null)?.let { raw ->
+                runCatching { WifiLinkFaultClassifier.Fault.valueOf(raw) }.getOrNull()
+            }
+        } else null
         val assessment = AdaptiveRecoveryEngine.assess(
             AdaptiveRecoveryEngine.Input(
                 state = wifiState,
@@ -471,7 +716,8 @@ class NetworkWatchService : Service() {
                 consecutiveUnvalidatedSamples = failureStreak,
                 lastRecoveryAttemptElapsedMs = prefs.getLong("recovery_last_attempt_elapsed", -1L)
                     .takeIf { it >= 0L },
-                nowElapsedMs = SystemClock.elapsedRealtime()
+                nowElapsedMs = nowElapsed,
+                linkFault = linkFault
             )
         )
         prefs.edit()
@@ -518,6 +764,20 @@ class NetworkWatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PORTAL_INTERVENTION_CHANGED) {
+            val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true) &&
+                wifiState == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                prefs.edit().putBoolean("portal_intervention_pending", false).apply()
+                handleCaptivePortalDetected(SmartConnectivityPolicy.WifiState.NO_INTERNET, wifiNetworks.entries.firstOrNull {
+                    it.value == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                }?.key)
+            } else if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) {
+                prefs.edit().putBoolean("portal_intervention_pending", false).apply()
+                getSystemService(NotificationManager::class.java).cancel(PORTAL_INTERVENTION_NOTIFICATION_ID)
+            }
+            updateNotification()
+        }
         if (intent?.action == ACTION_WIFI_STABILIZER_CHANGED) {
             if (isWifiStabilizerEnabled()) {
                 bindPrivilegedService()
@@ -755,12 +1015,23 @@ class NetworkWatchService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Maino WiFi Pilot",
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val portalChannel = NotificationChannel(
+                PORTAL_INTERVENTION_CHANNEL_ID,
+                "Wi-Fi sign-in required",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts when a Wi-Fi captive-portal session expires and manual sign-in is needed."
+                enableVibration(true)
+                setShowBadge(true)
+            }
+            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(portalChannel)
         }
     }
 
@@ -868,6 +1139,8 @@ class NetworkWatchService : Service() {
         }
         policyExecutor.shutdownNow()
         portalProbeExecutor.shutdownNow()
+        dnsProbeExecutor.shutdownNow()
+        dnsProbeInFlight.clear()
         keepAliveExecutor.shutdownNow()
         portalProbeInFlight.clear()
         if (defaultRegistered) {
@@ -886,18 +1159,30 @@ class NetworkWatchService : Service() {
     companion object {
         private const val CHANNEL_ID = "maino_wifi_pilot_monitor"
         private const val NOTIFICATION_ID = 41
+        private const val PORTAL_INTERVENTION_CHANNEL_ID = "maino_portal_intervention"
+        const val PORTAL_INTERVENTION_NOTIFICATION_ID = 75
+        private const val PORTAL_INTERVENTION_REQUEST_CODE = 7501
+        private const val PORTAL_INTERVENTION_COOLDOWN_MS = 120_000L
+        private const val PORTAL_DETECTION_RETRY_MS = 20_000L
         private const val GRACE_PERIOD_MS = 15_000L
         private const val SHIZUKU_RETRY_MS = 15_000L
         private const val SHIZUKU_RECONNECT_DELAY_MS = 1_500L
         private const val SHIZUKU_BIND_TIMEOUT_MS = 30_000L
         private const val POLICY_RETRY_MS = 3_000L
         private const val LINK_SAMPLE_INTERVAL_MS = 5 * 60 * 1_000L
+        private const val LINK_DIAGNOSIS_MAX_AGE_MS = 30_000L
+        private const val DNS_PROBE_HOSTNAME = "connectivitycheck.gstatic.com"
+        private const val DNS_PROBE_INTERVAL_MS = 30_000L
+        private const val DNS_PROBE_FRESHNESS_MS = 90_000L
+        private const val DNS_FAILURES_TO_CONFIRM = 2
         private const val KEEP_ALIVE_START_DELAY_MS = 8_000L
         const val PREF_WIFI_STABILIZER_ENABLED = "wifi_stabilizer_enabled"
         const val ACTION_WIFI_STABILIZER_CHANGED = "za.co.wifipilot.ai.WIFI_STABILIZER_CHANGED"
         private const val LINK_SAMPLE_TICK_MS = 60 * 1_000L
         const val RUNTIME_PREFS = "maino_runtime_status"
         const val PREF_SMART_MOBILE_DATA_ENABLED = "smart_mobile_data_enabled"
+        const val PREF_PORTAL_AUTO_OPEN_ENABLED = "portal_auto_open_enabled"
+        const val ACTION_PORTAL_INTERVENTION_CHANGED = "za.co.wifipilot.ai.PORTAL_INTERVENTION_CHANGED"
         const val ACTION_SMART_MOBILE_DATA_CHANGED = "za.co.wifipilot.ai.SMART_MOBILE_DATA_CHANGED"
         const val ACTION_REFRESH_PRIVILEGED_ACCESS = "za.co.wifipilot.ai.REFRESH_PRIVILEGED_ACCESS"
         const val ACTION_RESTORE_MONITOR = "za.co.wifipilot.ai.RESTORE_MONITOR"

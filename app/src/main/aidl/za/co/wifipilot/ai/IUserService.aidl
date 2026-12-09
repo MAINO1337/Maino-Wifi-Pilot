@@ -7,4 +7,6 @@ interface IUserService {
     String setMobileDataEnabled(boolean enabled) = 3;
     String getWifiSystemStatus() = 4;
     String recoverWifiConnection() = 5;
+    String runTerminalCommand(String command) = 6;
+    String injectWifiWorkarounds() = 7;
 }
