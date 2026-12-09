@@ -194,6 +194,8 @@ class NetworkWatchService : Service() {
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val previousNetworkState = wifiNetworks[network]
+                ?: SmartConnectivityPolicy.WifiState.DISCONNECTED
             val state = when {
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ->
                     SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
@@ -203,6 +205,10 @@ class NetworkWatchService : Service() {
             }
             wifiNetworks[network] = state
             publishLinkDiagnostics(network)
+            // A second validated Wi-Fi Network must not mask this portal transition.
+            if (state == SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL) {
+                mainHandler.post { handleCaptivePortalDetected(previousNetworkState, network) }
+            }
             recomputeWifiState(network)
             if (state == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
                 probeForCaptivePortal(network)
@@ -333,7 +339,10 @@ class NetworkWatchService : Service() {
                 if (result == CaptivePortalProbe.Result.CAPTIVE_PORTAL &&
                     wifiNetworks.containsKey(network) &&
                     wifiNetworks[network] == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
+                    val previousNetworkState = wifiNetworks[network]
+                        ?: SmartConnectivityPolicy.WifiState.NO_INTERNET
                     wifiNetworks[network] = SmartConnectivityPolicy.WifiState.CAPTIVE_PORTAL
+                    mainHandler.post { handleCaptivePortalDetected(previousNetworkState, network) }
                     recomputeWifiState(network)
                 }
             } catch (_: Throwable) {
@@ -400,11 +409,16 @@ class NetworkWatchService : Service() {
      */
     private fun handleCaptivePortalDetected(previousState: SmartConnectivityPolicy.WifiState, portalNetwork: Network? = null) {
         val prefs = getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true)) return
-        if (prefs.getBoolean("portal_intervention_pending", false)) return
         val now = SystemClock.elapsedRealtime()
+        val pending = prefs.getBoolean("portal_intervention_pending", false)
         val last = prefs.getLong("portal_intervention_last_elapsed", -1L)
-        if (last >= 0L && now >= last && now - last < PORTAL_INTERVENTION_COOLDOWN_MS) return
+        if (!PortalInterventionGate.shouldOpen(
+                autoOpenEnabled = prefs.getBoolean(PREF_PORTAL_AUTO_OPEN_ENABLED, true),
+                interventionPending = pending,
+                lastAttemptElapsedMs = last,
+                nowElapsedMs = now,
+                cooldownMs = PORTAL_INTERVENTION_COOLDOWN_MS
+            )) return
 
         prefs.edit()
             .putBoolean("portal_intervention_pending", true)

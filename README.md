@@ -1,6 +1,6 @@
-# Maino WiFi Pilot
+# Maino WiFi Terminal
 
-Native Android Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX2 (Android 14).
+Native Android terminal-themed Wi-Fi monitoring and connectivity assistance for the HONOR GFY-LX2 (Android 14).
 
 **Application ID:** `za.co.wifipilot.ai`  
 **Version:** 0.3.0-alpha  

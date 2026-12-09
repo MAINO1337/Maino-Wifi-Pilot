@@ -101,7 +101,12 @@ class PortalAccessibilityService : AccessibilityService() {
                     mainoPortalSurfaceReady = true
                     beginPortalReplayWatchdog("MAINO_PORTAL_WEBVIEW_READY")
                 }
-                ACTION_PORTAL_UI_CLOSED -> mainoPortalSurfaceReady = false
+                ACTION_PORTAL_UI_CLOSED -> {
+                    mainoPortalSurfaceReady = false
+                    portalReplayWatchdog?.let(handler::removeCallbacks)
+                    portalReplayWatchdog = null
+                    replaying = false
+                }
             }
         }
     }
@@ -124,6 +129,7 @@ class PortalAccessibilityService : AccessibilityService() {
             addAction(ACTION_REFRESH_RECORDER)
             addAction(ACTION_STOP_RECORDER)
             addAction(ACTION_PORTAL_UI_READY)
+            addAction(ACTION_PORTAL_UI_CLOSED)
         }
         try { if(Build.VERSION.SDK_INT>=33) registerReceiver(recorderCommandReceiver,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(recorderCommandReceiver,filter); receiverRegistered=true } catch(_:Exception) { }
         syncRecorderOverlay()
@@ -307,7 +313,8 @@ class PortalAccessibilityService : AccessibilityService() {
     private fun isPortalWindowVisible(root: AccessibilityNodeInfo, visibleText: String): Boolean {
         if (PortalTextDetector.isLikelyPortal(visibleText)) return true
         val foregroundPackage = root.packageName?.toString().orEmpty()
-        if (foregroundPackage == packageName && mainoPortalSurfaceReady) return true
+        if (foregroundPackage == packageName && mainoPortalSurfaceReady &&
+            visibleText.contains("WI-FI SIGN-IN REQUIRED", ignoreCase = true)) return true
         // Some Android captive-portal WebViews expose no useful text. In that case
         // accept only the platform captive-portal package, never an arbitrary app.
         return foregroundPackage.contains("captiveportal", ignoreCase = true) && isWifiCaptivePortal()

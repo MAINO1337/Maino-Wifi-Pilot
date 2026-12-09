@@ -34,6 +34,9 @@ class PortalInterventionActivity : Activity() {
     private lateinit var network: Network
     private var previousBoundNetwork: Network? = null
     private var networkCallbackRegistered = false
+    private var portalPageFinished = false
+    private var portalCapabilitySeen = false
+    private var portalUiSignalled = false
     private val probeExecutor = Executors.newSingleThreadExecutor()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -43,6 +46,10 @@ class PortalInterventionActivity : Activity() {
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     status.text = "INTERNET RESTORED • Wi-Fi is validated. You can close this screen."
                     status.setTextColor(0xFF16834A.toInt())
+                }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) {
+                    portalCapabilitySeen = true
+                    if (portalPageFinished) signalPortalUiReady()
                 }
             }
         }
@@ -83,11 +90,18 @@ class PortalInterventionActivity : Activity() {
         else intent.getParcelableExtra(EXTRA_WIFI_NETWORK)
     } catch (_: Exception) { null }
 
-    private fun findCaptiveWifiNetwork(): Network? = connectivity.allNetworks.firstOrNull { candidate ->
-        val caps = connectivity.getNetworkCapabilities(candidate)
-        caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ||
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+    private fun findCaptiveWifiNetwork(): Network? {
+        val wifiNetworks = connectivity.allNetworks.filter { candidate ->
+            connectivity.getNetworkCapabilities(candidate)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        return wifiNetworks.firstOrNull { candidate ->
+            connectivity.getNetworkCapabilities(candidate)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
+        } ?: wifiNetworks.firstOrNull { candidate ->
+            connectivity.getNetworkCapabilities(candidate)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true
+        }
     }
 
     private fun buildInterface() {
@@ -129,22 +143,32 @@ class PortalInterventionActivity : Activity() {
                     return scheme != "http" && scheme != "https"
                 }
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    portalPageFinished = false
                     this@PortalInterventionActivity.progress.visibility = android.view.View.VISIBLE
                     status.text = "Loading the Wi-Fi sign-in page…"
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    portalPageFinished = true
                     this@PortalInterventionActivity.progress.visibility = android.view.View.GONE
-                    if (!connectivity.getNetworkCapabilities(network)
-                            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).orFalse()) {
-                        status.text = if (url?.startsWith("https://", ignoreCase = true) == true) {
-                            "Complete the network's sign-in or visitor acceptance steps. Maino does not enter credentials or submit forms for you."
-                        } else {
-                            "CAUTION: This portal page is not using HTTPS. Avoid entering sensitive passwords unless you trust this network."
-                        }
-                        status.setTextColor(0xFFF0C477.toInt())
-                        // Signal that Maino's controlled portal surface has finished loading.
-                        sendBroadcast(Intent(PortalAccessibilityService.ACTION_PORTAL_UI_READY).setPackage(packageName))
+                    val caps = connectivity.getNetworkCapabilities(network)
+                    if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+                        status.text = "INTERNET RESTORED • Wi-Fi is validated. You can close this screen."
+                        status.setTextColor(0xFF16834A.toInt())
+                        return
                     }
+                    val redirectedToPortal = isPortalRedirect(url)
+                    portalCapabilitySeen = portalCapabilitySeen ||
+                        caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
+                    status.text = when {
+                        url?.startsWith("https://", ignoreCase = true) == true ->
+                            "Complete the network's sign-in or visitor acceptance steps. Maino does not enter credentials or submit forms for you."
+                        redirectedToPortal || portalCapabilitySeen ->
+                            "CAPTIVE PORTAL DETECTED • Saved, user-approved actions can now be replayed."
+                        else ->
+                            "No portal redirect confirmed yet. Use RELOAD SIGN-IN or CHECK INTERNET if this network remains offline."
+                    }
+                    status.setTextColor(0xFFF0C477.toInt())
+                    if (redirectedToPortal || portalCapabilitySeen) signalPortalUiReady()
                 }
             }
         }
@@ -173,6 +197,17 @@ class PortalInterventionActivity : Activity() {
         root.addView(portalWebView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(controls)
         setContentView(root)
+    }
+
+    private fun isPortalRedirect(url: String?): Boolean {
+        val host = try { android.net.Uri.parse(url).host?.lowercase() } catch (_: Throwable) { null }
+        return !host.isNullOrBlank() && host != "neverssl.com" && !host.endsWith(".neverssl.com")
+    }
+
+    private fun signalPortalUiReady() {
+        if (portalUiSignalled) return
+        portalUiSignalled = true
+        sendBroadcast(Intent(PortalAccessibilityService.ACTION_PORTAL_UI_READY).setPackage(packageName))
     }
 
     private fun recheckNetwork() {
