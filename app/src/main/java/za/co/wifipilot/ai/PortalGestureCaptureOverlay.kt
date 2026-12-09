@@ -17,11 +17,9 @@ import kotlin.math.hypot
 /**
  * Full-screen pass-through gesture capture layer.
  *
- * Recording classification and sampled-stroke approach are adapted from the MIT-licensed
- * Quick Replay project by DevSamurai:
- * https://github.com/IAmHassasin/quick-replay
- *
- * Maino keeps its own portal-specific privacy filtering, workflow format and replay policy.
+ * Uses sampled-stroke classification patterns from MIT-licensed Quick Replay and
+ * multi-pointer capture concepts from MIT-licensed SpeedClicker. Maino retains its
+ * own portal-specific privacy filtering, storage format and replay policy.
  */
 internal data class CapturedPortalGesture(
     val actionType: String,
@@ -42,7 +40,9 @@ internal class PortalGestureCaptureOverlay(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val longPressMs = ViewConfiguration.getLongPressTimeout().toLong()
     private val density = resources.displayMetrics.density
-    private val points = ArrayList<PortalGesturePoint>()
+    private val pointerPoints = linkedMapOf<Int, MutableList<PortalGesturePoint>>()
+    private val pointerOrigins = mutableMapOf<Int, Pair<Float, Float>>()
+    private val activePointers = linkedSetOf<Int>()
     private val trail = Path()
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(69, 211, 235)
@@ -64,12 +64,11 @@ internal class PortalGestureCaptureOverlay(
     private var tracking = false
     private var shouldRecord = false
     private var downTime = 0L
-    private var downX = 0f
-    private var downY = 0f
-    private var fingerX = 0f
-    private var fingerY = 0f
+    private var primaryPointerId = -1
+    private var primaryX = 0f
+    private var primaryY = 0f
     private var maxDistance = 0f
-    private var lastSampleAt = 0L
+    private var maxPointerCount = 0
     private var displayWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
     private var displayHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
 
@@ -100,109 +99,105 @@ internal class PortalGestureCaptureOverlay(
             try { windowManager.removeViewImmediate(this) } catch (_: Exception) { }
         }
         shown = false
-        tracking = false
-        points.clear()
+        resetGesture()
     }
 
     /** During injection the layer becomes non-touchable so Android delivers the gesture below it. */
     fun setPassThrough(enabled: Boolean) {
         if (!shown || passThrough == enabled) return
         passThrough = enabled
-        val flags = if (enabled) {
+        params.flags = if (enabled) {
             params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         } else {
             params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         }
-        params.flags = flags
         try { windowManager.updateViewLayout(this, params) } catch (_: Exception) { }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // AccessibilityService-injected gestures use TOOL_TYPE_UNKNOWN. If a window flag
-        // update is late, count and ignore them so the service can safely retry forwarding.
+        // Accessibility-injected gestures use TOOL_TYPE_UNKNOWN. Ignore them so the service
+        // can retry if the overlay's FLAG_NOT_TOUCHABLE transition raced the injection.
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_UNKNOWN) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) swallowedInjectedTouches++
             return true
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                resetGesture()
                 displayWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
                 displayHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
-                downTime = event.eventTime
-                downX = event.rawX
-                downY = event.rawY
-                fingerX = downX
-                fingerY = downY
-                maxDistance = 0f
-                lastSampleAt = downTime
-                shouldRecord = canRecordAt(downX, downY)
+                downTime = event.downTime
+                primaryPointerId = event.getPointerId(0)
                 tracking = true
-                points.clear()
-                addPoint(downX, downY, 0L)
+                addPointer(event, 0)
+                updatePrimary(event, 0)
                 trail.reset()
-                trail.moveTo(downX, downY)
+                trail.moveTo(primaryX, primaryY)
                 invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!tracking) return true
+                val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+                addPointer(event, index)
+                maxPointerCount = maxOf(maxPointerCount, activePointers.size)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!tracking) return true
-                for (index in 0 until event.pointerCount.coerceAtMost(1)) {
-                    val x = event.rawX
-                    val y = event.rawY
-                    fingerX = x
-                    fingerY = y
-                    maxDistance = maxOf(maxDistance, hypot(x - downX, y - downY))
-                    if (event.eventTime - lastSampleAt >= SAMPLE_INTERVAL_MS) {
-                        addPoint(x, y, event.eventTime - downTime)
-                        lastSampleAt = event.eventTime
-                        trail.lineTo(x, y)
+                for (index in 0 until event.pointerCount) {
+                    val id = event.getPointerId(index)
+                    if (id !in activePointers) continue
+                    val (x, y) = screenPoint(event, index)
+                    addPoint(id, x, y, event.eventTime - downTime)
+                    if (id == primaryPointerId) {
+                        updatePrimary(event, index)
+                        trail.lineTo(primaryX, primaryY)
                     }
                 }
                 invalidate()
                 return true
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (!tracking) return true
+                val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
+                val id = event.getPointerId(index)
+                val (x, y) = screenPoint(event, index)
+                addPoint(id, x, y, event.eventTime - downTime)
+                activePointers.remove(id)
+                return true
+            }
             MotionEvent.ACTION_UP -> {
                 if (!tracking) return true
-                val x = event.rawX
-                val y = event.rawY
-                fingerX = x
-                fingerY = y
-                maxDistance = maxOf(maxDistance, hypot(x - downX, y - downY))
+                val id = event.getPointerId(0)
+                val (x, y) = screenPoint(event, 0)
+                addPoint(id, x, y, event.eventTime - downTime)
+                updatePrimary(event, 0)
                 val duration = (event.eventTime - downTime).coerceAtLeast(1L)
-                addPoint(x, y, duration)
                 val kind = when {
+                    maxPointerCount > 1 -> "MULTI_TOUCH"
                     maxDistance <= touchSlop && duration < longPressMs -> "TAP"
                     maxDistance <= touchSlop -> "LONG_PRESS"
                     else -> "SWIPE"
                 }
+                val flattened = pointerPoints.values.flatten()
+                    .sortedWith(compareBy<PortalGesturePoint> { it.timeMs }.thenBy { it.pointerId })
                 val captured = CapturedPortalGesture(
                     actionType = kind,
-                    points = downsample(points).toList(),
+                    points = flattened,
                     durationMs = duration.coerceAtMost(60_000L),
                     downTimeMs = downTime,
                     upTimeMs = event.eventTime,
                     shouldRecord = shouldRecord
                 )
-                tracking = false
-                points.clear()
-                trail.reset()
-                invalidate()
+                resetGesture()
                 onGesture(captured)
+                invalidate()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                tracking = false
-                points.clear()
-                trail.reset()
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
-                // v1 deliberately records one finger. Do not turn a pinch into misleading single-finger data.
-                tracking = false
-                points.clear()
-                trail.reset()
+                resetGesture()
                 invalidate()
                 return true
             }
@@ -210,23 +205,59 @@ internal class PortalGestureCaptureOverlay(
         return true
     }
 
-    private fun addPoint(x: Float, y: Float, timeMs: Long) {
-        if (points.size >= MAX_POINTS) return
+    private fun addPointer(event: MotionEvent, index: Int) {
+        val id = event.getPointerId(index)
+        val (x, y) = screenPoint(event, index)
+        activePointers += id
+        pointerPoints.getOrPut(id) { mutableListOf() }
+        pointerOrigins[id] = x to y
+        addPoint(id, x, y, event.eventTime - downTime)
+        val eligible = canRecordAt(x, y)
+        shouldRecord = if (pointerPoints.size == 1) eligible else shouldRecord && eligible
+        maxPointerCount = maxOf(maxPointerCount, activePointers.size)
+    }
+
+    private fun screenPoint(event: MotionEvent, index: Int): Pair<Float, Float> {
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        return (location[0] + event.getX(index)) to (location[1] + event.getY(index))
+    }
+
+    private fun updatePrimary(event: MotionEvent, index: Int) {
+        val (x, y) = screenPoint(event, index)
+        primaryX = x
+        primaryY = y
+        val origin = pointerOrigins[primaryPointerId] ?: (x to y)
+        maxDistance = maxOf(maxDistance, hypot(x - origin.first, y - origin.second))
+    }
+
+    private fun addPoint(pointerId: Int, x: Float, y: Float, timeMs: Long) {
+        val list = pointerPoints.getOrPut(pointerId) { mutableListOf() }
+        if (list.size >= MAX_POINTS_PER_POINTER) return
         val point = PortalGesturePoint(
             xNorm = (x / displayWidth).coerceIn(0f, 1f),
             yNorm = (y / displayHeight).coerceIn(0f, 1f),
-            timeMs = timeMs.coerceIn(0L, 60_000L)
+            timeMs = timeMs.coerceIn(0L, 60_000L),
+            pointerId = pointerId
         )
-        if (points.isEmpty() || points.last().xNorm != point.xNorm ||
-            points.last().yNorm != point.yNorm || points.last().timeMs != point.timeMs) {
-            points += point
+        val previous = list.lastOrNull()
+        if (previous == null || previous.xNorm != point.xNorm ||
+            previous.yNorm != point.yNorm || previous.timeMs != point.timeMs) {
+            list += point
         }
     }
 
-    private fun downsample(source: List<PortalGesturePoint>): List<PortalGesturePoint> {
-        if (source.size <= MAX_POINTS) return source
-        val stride = (source.size - 1).toFloat() / (MAX_POINTS - 1)
-        return List(MAX_POINTS) { index -> source[kotlin.math.round(index * stride).toInt()] }
+    private fun resetGesture() {
+        tracking = false
+        shouldRecord = false
+        downTime = 0L
+        primaryPointerId = -1
+        maxDistance = 0f
+        maxPointerCount = 0
+        pointerPoints.clear()
+        pointerOrigins.clear()
+        activePointers.clear()
+        trail.reset()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -235,12 +266,11 @@ internal class PortalGestureCaptureOverlay(
         if (tracking) {
             if (maxDistance > touchSlop) canvas.drawPath(trail, trailPaint)
             markerPaint.alpha = 180
-            canvas.drawCircle(fingerX, fingerY, 9f * density, markerPaint)
+            canvas.drawCircle(primaryX, primaryY, 9f * density, markerPaint)
         }
     }
 
     private companion object {
-        const val SAMPLE_INTERVAL_MS = 8L
-        const val MAX_POINTS = 250
+        const val MAX_POINTS_PER_POINTER = 250
     }
 }
