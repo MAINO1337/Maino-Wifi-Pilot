@@ -207,7 +207,7 @@ class NetworkWatchService : Service() {
 
     /**
      * Fallback portal detector adapted from established captive-portal clients:
-     * issue a tiny HTTP 204 probe on the specific Wi-Fi Network. Network.openConnection
+     * issue a tiny HTTPS 204 probe on the specific Wi-Fi Network. Network.openConnection
      * pins the socket to that network, so mobile-data routing cannot produce a false pass.
      * Only redirects/intercepted responses promote the link to CAPTIVE_PORTAL; a 204
      * never overrides Android's own VALIDATED capability.
@@ -262,7 +262,7 @@ class NetworkWatchService : Service() {
         getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE)
             .getBoolean(PREF_WIFI_STABILIZER_ENABLED, false)
 
-    /** Tiny HTTP 204 probe pinned to the selected Wi-Fi Network, never cellular. */
+    /** Tiny HTTPS 204 probe pinned to the selected Wi-Fi Network, never cellular. */
     private fun runWifiKeepAlive() {
         if (keepAliveInFlight || wifiNetworks.isEmpty()) return
         val candidate = wifiNetworks.entries.firstOrNull {
