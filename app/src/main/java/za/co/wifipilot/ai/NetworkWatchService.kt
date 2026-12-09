@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.LinkProperties
 import android.net.NetworkRequest
 import java.net.HttpURLConnection
 import java.net.URL
@@ -198,11 +199,43 @@ class NetworkWatchService : Service() {
                 else -> SmartConnectivityPolicy.WifiState.NO_INTERNET
             }
             wifiNetworks[network] = state
+            publishLinkDiagnostics(network)
             recomputeWifiState(network)
             if (state == SmartConnectivityPolicy.WifiState.NO_INTERNET) {
                 probeForCaptivePortal(network)
             }
         }
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            publishLinkDiagnostics(network, linkProperties)
+        }
+    }
+
+    /**
+     * Persist a reasoned diagnosis from Android's Wi-Fi link properties.
+     * This is diagnostic only; it never changes network settings.
+     */
+    private fun publishLinkDiagnostics(network: Network, supplied: LinkProperties? = null) {
+        val caps = connectivity.getNetworkCapabilities(network) ?: return
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+        val properties = supplied ?: connectivity.getLinkProperties(network) ?: return
+        val hasUsableAddress = properties.linkAddresses.any { link ->
+            val address = link.address
+            !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isLinkLocalAddress
+        }
+        val fault = WifiLinkFaultClassifier.classify(
+            hasWifiTransport = true,
+            hasInternetCapability = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            isCaptivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
+            hasUsableIpAddress = hasUsableAddress,
+            hasDnsServers = properties.dnsServers.isNotEmpty(),
+            hasDefaultRoute = properties.routes.any { it.isDefaultRoute }
+        )
+        getSharedPreferences(RUNTIME_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("wifi_link_fault", fault.name)
+            .putLong("wifi_link_fault_updated_elapsed", SystemClock.elapsedRealtime())
+            .apply()
     }
 
     /**
