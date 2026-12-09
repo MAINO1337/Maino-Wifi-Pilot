@@ -385,7 +385,7 @@ class MainActivity : Activity() {
         root.addView(connectivity)
         addGap(root, 18)
 
-        section(root, "05", "Diagnostics & device readiness", "Only required maintenance controls")
+        section(root, "06", "Diagnostics & device readiness", "Only required maintenance controls")
         val diagnostics = panel()
         compatibility = text("DEVICE READINESS\\nChecking background restrictions…", 12f, muted)
         diagnostics.addView(compatibility)
