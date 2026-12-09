@@ -71,7 +71,7 @@ internal object PortalProviderFingerprints {
             if (body.contains("cisco") && (body.contains("webauth") || body.contains("web auth"))) add("cisco-web-auth-marker")
             if (body.contains("switch_url") && body.contains("magic")) add("network-auth-parameters")
         }
-        val score = evidence.fold(0) { total, item -> total + if (item == "cisco-web-auth-marker") 45 else 25 }
+        val score = evidence.fold(0) { total, item -> total + if (item == "cisco-web-auth-marker") 55 else if (item == "web-auth-path") 50 else 25 }
         return match("cisco", "Cisco", score, evidence)
     }
 
