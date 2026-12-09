@@ -586,6 +586,15 @@ class NetworkWatchService : Service() {
         val failureStreak = history.asReversed().takeWhile {
             it.state != SmartConnectivityPolicy.WifiState.INTERNET_OK
         }.size
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val faultUpdatedElapsed = prefs.getLong("wifi_link_fault_updated_elapsed", -1L)
+        val faultIsFresh = faultUpdatedElapsed >= 0L && nowElapsed >= faultUpdatedElapsed &&
+            nowElapsed - faultUpdatedElapsed <= LINK_DIAGNOSIS_MAX_AGE_MS
+        val linkFault = if (faultIsFresh) {
+            prefs.getString("wifi_link_fault", null)?.let { raw ->
+                runCatching { WifiLinkFaultClassifier.Fault.valueOf(raw) }.getOrNull()
+            }
+        } else null
         val assessment = AdaptiveRecoveryEngine.assess(
             AdaptiveRecoveryEngine.Input(
                 state = wifiState,
@@ -593,7 +602,8 @@ class NetworkWatchService : Service() {
                 consecutiveUnvalidatedSamples = failureStreak,
                 lastRecoveryAttemptElapsedMs = prefs.getLong("recovery_last_attempt_elapsed", -1L)
                     .takeIf { it >= 0L },
-                nowElapsedMs = SystemClock.elapsedRealtime()
+                nowElapsedMs = nowElapsed,
+                linkFault = linkFault
             )
         )
         prefs.edit()
