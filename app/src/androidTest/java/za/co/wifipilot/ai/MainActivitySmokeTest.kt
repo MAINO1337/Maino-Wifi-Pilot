@@ -22,7 +22,7 @@ class MainActivitySmokeTest {
         }
     }
 
-    @Test fun mainSettingsAreOrderedAndDeadShortcutsAreAbsent() {
+    @Test fun terminalControlsAreOrderedAndPortalToolsRemainAccessible() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val labels = mutableListOf<String>()
@@ -37,41 +37,45 @@ class MainActivitySmokeTest {
                 }
                 collect(activity.findViewById(android.R.id.content))
                 val ordered = listOf(
-                    "LIVE NETWORK CONTROL",
-                    "WI-FI LINK GUARD",
-                    "ENABLE WI-FI STABILISER",
-                    "SYSTEM TELEMETRY",
-                    "PORTAL WORKSPACE",
-                    "OPEN PORTAL WORKSPACE",
+                    "WIFI TERMINAL  [MAINFRAME CONSOLE]",
+                    "01  // NETWORK OPERATIONS",
+                    "START / STOP NETWORK MONITOR",
+                    "ENABLE / DISABLE WI-FI STABILISER",
+                    "02  // CAPTIVE PORTAL SYSTEM",
+                    "OPEN PORTAL RECORDER / WORKSPACE",
                     "ENABLE AUTOMATIC REPLAY",
-                    "AUTOMATIC PORTAL INTERVENTION",
-                    "SYSTEM AUTHORISATION",
-                    "SHIZUKU COMMAND CENTRE",
-                    "PRIVILEGED TERMINAL",
+                    "DISABLE AUTOMATIC PORTAL OPEN",
+                    "03  // PRIVILEGED SYSTEM BRIDGE",
+                    "AUTHORISE / CONNECT SHIZUKU",
+                    "04  // COMMAND CONSOLE",
+                    "EXECUTE APPROVED COMMAND",
                     "INJECT ALL WI-FI WORKAROUNDS",
-                    "SMART MOBILE DATA"
+                    "05  // CONNECTIVITY FALLBACK",
+                    "ENABLE / DISABLE SMART MOBILE DATA",
+                    "06  // DEVICE ACCESS & TESTING",
+                    "OPTIMISE BACKGROUND EXECUTION",
+                    "RUN CAPTIVE PORTAL SIMULATOR"
                 )
                 val positions = ordered.map { labels.indexOf(it) }
-                assertTrue("Every primary control must be present: $positions", positions.all { it >= 0 })
-                assertTrue("Controls must follow execution order: $positions", positions.zipWithNext().all { it.first < it.second })
-                assertFalse("Home page must not expose the portal simulator shortcut; it belongs inside the portal workspace menu", labels.any { it.contains("RUN PORTAL SIMULATOR", ignoreCase = true) })
-                assertFalse("Home page must not expose Stop Recording / Save", labels.any { it.contains("STOP RECORDING", ignoreCase = true) })
+                assertTrue("Every terminal control must be present: $positions", positions.all { it >= 0 })
+                assertTrue("Terminal controls must follow execution order: $positions",
+                    positions.zipWithNext().all { it.first < it.second })
+                assertFalse("The home page must not expose a duplicate Stop Recording / Save control",
+                    labels.any { it.contains("STOP RECORDING", ignoreCase = true) })
                 assertFalse(labels.any { it.contains("HONOR / Android background settings") })
                 assertFalse(labels.any { it.contains("Open Android Internet controls") })
                 assertFalse(labels.any { it.contains("Turn mobile data ON now") || it.contains("Turn mobile data OFF now") })
-                assertTrue("Automatic portal intervention control must be visible",
-                    labels.any { it == "ENABLE AUTOMATIC PORTAL INTERVENTION" ||
-                        it == "DISABLE AUTOMATIC PORTAL INTERVENTION" || it == "AUTHORISE PORTAL ALERTS" })
-                assertTrue("Wi-Fi stabiliser must be the primary control",
-                    labels.any { it == "ENABLE WI-FI STABILISER" || it == "DISABLE WI-FI STABILISER" })
+                assertTrue("Portal intervention control must be visible",
+                    labels.any { it == "ENABLE AUTOMATIC PORTAL OPEN" || it == "DISABLE AUTOMATIC PORTAL OPEN" })
+                assertTrue("Wi-Fi stabiliser must remain directly accessible",
+                    labels.any { it == "ENABLE / DISABLE WI-FI STABILISER" })
                 assertTrue("Mobile-data fallback must remain optional",
-                    labels.any { it == "SMART MOBILE DATA" })
-                assertFalse(labels.any { it.equals("Emergency stop", ignoreCase = true) })
+                    labels.any { it == "ENABLE / DISABLE SMART MOBILE DATA" })
             }
         }
     }
 
-    @Test fun linkIntelligenceStatusUsesReadableLineBreaks() {
+    @Test fun liveTerminalShowsReadableDeviceState() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val labels = mutableListOf<String>()
@@ -82,12 +86,14 @@ class MainActivitySmokeTest {
                     }
                 }
                 collect(activity.findViewById(android.R.id.content))
-                val status = labels.firstOrNull { it.startsWith("LIVE LINK INTELLIGENCE") }
-                    ?: throw AssertionError("Link intelligence status is missing")
-                assertTrue("Status must use actual line breaks", status.contains("\n"))
-                assertFalse("Status must not show escaped newline characters", status.contains("\\n"))
-                assertTrue("Adaptive recovery guidance must be visible", status.contains("ADAPTIVE RECOVERY"))
-                assertTrue("Recovery next-step guidance must be visible", status.contains("Next step:"))
+                val terminal = labels.firstOrNull { it.startsWith("MAINO // NETWORK CONTROL KERNEL") }
+                    ?: throw AssertionError("Live terminal output is missing")
+                assertTrue("Terminal output must use actual line breaks", terminal.contains("\n"))
+                assertFalse("Terminal output must not show escaped newline characters", terminal.contains("\\n"))
+                assertTrue("Wi-Fi link state must be visible", terminal.contains("WIFI.LINK"))
+                assertTrue("Portal state must be visible", terminal.contains("PORTAL.AUTO-OPEN"))
+                assertTrue("Recovery policy must be visible", terminal.contains("RECOVERY.POLICY"))
+                assertTrue("Mobile-data state must be visible", terminal.contains("MOBILE.DATA"))
             }
         }
     }
