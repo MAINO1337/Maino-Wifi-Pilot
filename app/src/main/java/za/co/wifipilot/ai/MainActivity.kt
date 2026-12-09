@@ -749,17 +749,40 @@ class MainActivity : Activity() {
         val recovery = prefs.getString("recovery_action", "OBSERVE") ?: "OBSERVE"
         val mobileData = prefs.getBoolean(NetworkWatchService.PREF_SMART_MOBILE_DATA_ENABLED, false)
         val lastProbe = prefs.getString("wifi_keepalive_result", "WAITING") ?: "WAITING"
+        val mobileDataConfirmed = prefs.getBoolean("mobile_data_confirmed", false)
+        val mobileDataControllerReady = mobileData && monitor && bridgeBound && mobileDataConfirmed
+        val portalOpenState = when {
+            !portalOpen -> "DISABLED"
+            !notificationsAllowed -> "CONFIGURED / NOTIFICATIONS BLOCKED"
+            !monitor -> "ARMED / MONITOR STOPPED"
+            else -> "ARMED / MONITORING"
+        }
+        val replayState = when {
+            !portalWorkflowStore.autoReplayEnabled -> if (savedSteps > 0) "SAVED / DISARMED" else "NOT CONFIGURED"
+            savedSteps == 0 -> "ENABLED / NO ACTIONS"
+            !accessibility -> "WAITING / ACCESSIBILITY OFF"
+            else -> "ARMED / $savedSteps ACTIONS"
+        }
+        val stabilizerState = when {
+            !stabilizer -> "DISABLED"
+            !monitor -> "ENABLED / MONITOR STOPPED"
+            else -> "ENABLED / MONITORING"
+        }
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date())
         terminalOutput.text = buildString {
             append("MAINO // NETWORK CONTROL KERNEL v1.x\n")
+            append("DEVICE: ").append(Build.MANUFACTURER.uppercase()).append(" ").append(Build.MODEL)
+                .append("  /  ").append(time).append("\n")
             append("========================================\n")
             append("SYS.MONITOR      : ").append(if (monitor) "ACTIVE" else "STOPPED").append("\n")
             append("WIFI.LINK        : ").append(wifiState).append("  /  RSSI ").append(signal).append("\n")
-            append("WIFI.STABILISER  : ").append(if (stabilizer) "ENABLED" else "DISABLED")
+            append("WIFI.STABILISER  : ").append(stabilizerState)
                 .append("  /  PROBE ").append(lastProbe).append("\n")
-            append("PORTAL.AUTO-OPEN : ").append(if (portalOpen) "ENABLED" else "DISABLED").append("\n")
+            append("PORTAL.AUTO-OPEN : ").append(portalOpenState).append("\n")
             append("PORTAL.ACCESS    : ").append(if (accessibility) "AUTHORISED" else "NOT ENABLED").append("\n")
             append("PORTAL.RECORDER  : ").append(recorder).append("\n")
-            append("PORTAL.REPLAY    : ").append(if (replay) "ARMED" else "OFF").append("\n")
+            append("PORTAL.REPLAY    : ").append(replayState).append("\n")
             append("SHIZUKU.APP      : ").append(if (shizukuInstalled) "DETECTED" else "NOT INSTALLED").append("\n")
             append("SHIZUKU.DAEMON   : ").append(if (shizukuRunning) "RUNNING" else "OFFLINE").append("\n")
             append("SHIZUKU.ACCESS   : ").append(if (shizukuGranted) "GRANTED" else "NOT GRANTED").append("\n")
@@ -769,7 +792,8 @@ class MainActivity : Activity() {
             append("LINK.PREDICTION  : ").append(prediction.replace('_', ' ')).append("\n")
             append("FAULT.DIAGNOSIS  : ").append(fault.replace('_', ' ')).append("\n")
             append("RECOVERY.POLICY  : ").append(recovery.replace('_', ' ')).append("\n")
-            append("MOBILE.DATA      : ").append(if (mobileData) "ENABLED" else "DISABLED").append("\n")
+            append("MOBILE.DATA      : ").append(if (mobileData) "ENABLED" else "DISABLED")
+                .append(" / ").append(if (mobileDataControllerReady) "CONTROLLER READY" else "CONTROLLER NOT READY").append("\n")
             append("----------------------------------------\n")
             append("> ").append(terminalEventLine.take(900)).append(if (terminalCursorVisible) "█" else " ")
         }
