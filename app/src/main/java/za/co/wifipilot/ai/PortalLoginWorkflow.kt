@@ -26,7 +26,8 @@ internal data class PortalClickStep(
 internal data class PortalGesturePoint(
     val xNorm: Float,
     val yNorm: Float,
-    val timeMs: Long
+    val timeMs: Long,
+    val pointerId: Int = 0
 )
 
 internal object PortalWorkflowCodec {
@@ -49,7 +50,7 @@ internal object PortalWorkflowCodec {
             step.coordinateSource,
             step.actionType,
             step.durationMs.toString(),
-            encodeField(step.path.joinToString(";") { "${it.xNorm},${it.yNorm},${it.timeMs}" }),
+            encodeField(step.path.joinToString(";") { "${it.xNorm},${it.yNorm},${it.timeMs},${it.pointerId}" }),
             when (step.isChecked) { true -> "1"; false -> "0"; null -> "" }
         ).joinToString("|")
     }
@@ -93,12 +94,13 @@ internal object PortalWorkflowCodec {
         return try {
             decodeField(value).split(";").take(250).mapNotNull { token ->
                 val parts = token.split(",")
-                if (parts.size != 3) return@mapNotNull null
+                if (parts.size !in 3..4) return@mapNotNull null
                 val x = parts[0].toFloatOrNull() ?: return@mapNotNull null
                 val y = parts[1].toFloatOrNull() ?: return@mapNotNull null
                 val t = parts[2].toLongOrNull() ?: return@mapNotNull null
-                if (x !in 0f..1f || y !in 0f..1f || t < 0L) null
-                else PortalGesturePoint(x, y, t.coerceAtMost(60_000L))
+                val pointerId = parts.getOrNull(3)?.toIntOrNull() ?: 0
+                if (x !in 0f..1f || y !in 0f..1f || t < 0L || pointerId !in 0..31) null
+                else PortalGesturePoint(x, y, t.coerceAtMost(60_000L), pointerId)
             }
         } catch (_: IllegalArgumentException) { emptyList() }
     }
@@ -109,7 +111,7 @@ internal object PortalWorkflowCodec {
     private fun decodeField(value: String): String =
         String(decoder.decode(value), Charsets.UTF_8)
 
-    const val MAX_STEPS = 12
+    const val MAX_STEPS = 60
 }
 
 /**
