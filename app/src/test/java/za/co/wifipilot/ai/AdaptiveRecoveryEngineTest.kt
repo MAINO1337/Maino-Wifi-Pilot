@@ -195,8 +195,6 @@ class AdaptiveRecoveryEngineTest {
         val value = input(streak = 3, lastAttempt = 10_000L)
         assertEquals(AdaptiveRecoveryEngine.assess(value), AdaptiveRecoveryEngine.assess(value))
     }
-}
-
 
     @Test fun dhcpFaultGetsDhcpSpecificAdviceEvenAfterRepeatedFailures() {
         val result = AdaptiveRecoveryEngine.assess(input(streak = 8).copy(
@@ -240,3 +238,4 @@ class AdaptiveRecoveryEngineTest {
             AdaptiveRecoveryEngine.assess(input(lastAttempt = 99_000L).copy(
                 linkFault = WifiLinkFaultClassifier.Fault.DNS_SERVERS_MISSING)).action)
     }
+}
