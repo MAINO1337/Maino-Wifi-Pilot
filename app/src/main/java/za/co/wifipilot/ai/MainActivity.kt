@@ -702,6 +702,12 @@ class MainActivity : Activity() {
         smartMobileDataToggle.text = if (smartMobileDataEnabled) "Smart Mobile Data: ON" else "Smart Mobile Data: OFF"
         smartMobileDataToggle.setTextColor(if (smartMobileDataEnabled) 0xFF16834A.toInt() else 0xFF9A6500.toInt())
         val wifiState = prefs.getString("wifi_state", "UNKNOWN") ?: "UNKNOWN"
+        val linkFault = prefs.getString("wifi_link_fault", "WAITING_FOR_LINK_PROPERTIES")
+            ?: "WAITING_FOR_LINK_PROPERTIES"
+        val linkFaultAge = prefs.getLong("wifi_link_fault_updated_elapsed", 0L)
+        val linkFaultAgeText = if (linkFaultAge > 0L)
+            "${((android.os.SystemClock.elapsedRealtime() - linkFaultAge).coerceAtLeast(0L) / 1000L)}s ago"
+        else "not sampled"
         val rssi = prefs.getInt("wifi_rssi_dbm", -127)
         val signalQuality = prefs.getString("wifi_signal_quality", "UNKNOWN") ?: "UNKNOWN"
         val linkSpeed = prefs.getInt("wifi_link_speed_mbps", -1)
@@ -722,6 +728,8 @@ class MainActivity : Activity() {
         linkIntelligenceIndicator.text = buildString {
             append("LIVE LINK INTELLIGENCE\n")
             append("Wi-Fi state: ").append(wifiState).append("\n")
+            append("Link diagnosis: ").append(linkFault.replace('_', ' ').lowercase())
+                .append(" • ").append(linkFaultAgeText).append("\n")
             append("Signal: ").append(if (rssi in -100..-1) "$rssi dBm • $signalQuality" else "unavailable").append("\n")
             append("Radio: ").append(if (linkSpeed > 0) "$linkSpeed Mbps • $band" else band).append("\n")
             append("Android default route: ").append(defaultRoute.replace('_', ' ')).append(" (route only; not an internet test)\n")
